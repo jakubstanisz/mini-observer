@@ -82,6 +82,9 @@ Delivery is at-least-once: a client that times out and retries may store a batch
   blocks its worker; separate servers keep that away from ingest.
 - **Flusher**: one thread that builds segments and applies retention.
 - **Syncer**: one thread, only in `interval` mode.
+- **Search helpers**: a query scans segments on up to `--search-threads` threads. Each builds
+  its own partial result and they are merged at the end. "Newest N" queries use one thread,
+  because they usually stop after a few blocks.
 
 One mutex protects the store's list of buffers and segments. A query takes a snapshot of
 shared pointers and then runs without locks; a segment deleted by retention stays
@@ -124,6 +127,21 @@ runs map on every node and reduce on the coordinator. Partial aggregates are the
 mergeable: `avg` travels as sum and count, percentiles as a DDSketch.
 
 Each query has a deadline and a memory budget and fails with a clear error beyond them.
+
+## Cluster
+
+A client sends events to any node. The coordinator holds no data. It sends a query with
+absolute time bounds to every node (`POST /internal/v1/map`, binary), merges the partial
+results and runs reduce. A node that is down, too slow or answers with damaged data is left
+out; the result then has `"partial": true` and a warning naming the node. Only when no node
+answers is the query an error. The protocol has no authentication and belongs on a private
+network.
+
+## Anomalies
+
+For each series (the text columns of a table) a value `x` is compared with the median `m` of
+the preceding `window` values: `score = (x - m) / max(1.4826 * MAD, 1% of |m|)`. Rows with
+`|score| > threshold` get `anomaly=1`. The first `window / 2` rows of a series are not judged.
 
 ## Main risks
 

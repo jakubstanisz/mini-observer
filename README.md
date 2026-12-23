@@ -2,8 +2,16 @@
 
 A small log search engine in C++20: it ingests events through a Splunk-compatible HTTP endpoint, stores them durably, indexes them and answers queries in a subset of SPL.
 
-```console
-$ ./scripts/demo.sh        # builds, starts the server, sends 1,000,000 events, runs queries
+![Errors per minute and host in the web page](docs/screenshot.jpg)
+
+## Try it
+
+```bash
+brew install cmake epoll-shim simdjson zstd googletest                                # macOS
+sudo apt install build-essential cmake git libsimdjson-dev libzstd-dev libgtest-dev   # Ubuntu 24.04
+
+./scripts/demo.sh            # builds, sends 1,000,000 generated events, runs queries, then open http://localhost:8089
+./scripts/demo_cluster.sh    # three nodes and a coordinator; one node is stopped halfway
 ```
 
 ```
@@ -11,24 +19,110 @@ $ ./scripts/demo.sh        # builds, starts the server, sends 1,000,000 events, 
   host   count  p95(duration_ms)
   web-3  5779   1043.34
   web-4  971    54.06
-  ...
+  web-2  963    55.15
 ```
 
-## Build
+By hand:
 
 ```bash
-brew install cmake epoll-shim simdjson zstd googletest                                   # macOS
-sudo apt install build-essential cmake git libsimdjson-dev libzstd-dev libgtest-dev      # Ubuntu 24.04
-
 cmake -S . -B build && cmake --build build --parallel && ctest --test-dir build --parallel 4
 ./build/miniobserver serve --token secret --data ./data
-```
 
-```bash
 curl localhost:8088/services/collector/event -H 'Authorization: Splunk secret' \
      -d '{"event": "level=ERROR msg=\"disk full\"", "host": "web-1"}'
 curl localhost:8089/api/v1/search -d '{"query": "level=ERROR | stats count by host", "earliest": "-15m"}'
 ```
 
-The HTTP layer is [my own epoll server](https://github.com/jakubstanisz/high-performance-http-server), used as a library.
-Design: [docs/DESIGN.md](docs/DESIGN.md). Reasons: [docs/DECISIONS.md](docs/DECISIONS.md).
+## How it works
+
+```mermaid
+flowchart LR
+    client(["Clients"]) -->|"HEC, port 8088"| ingest[Ingest server]
+    ingest --> wal[("WAL n")]
+    ingest --> buffer["Buffer n<br/>in memory"]
+    buffer -->|"flusher thread"| seg[("Segment n<br/>zstd blocks + inverted index")]
+    user(["User"]) -->|"query, port 8089"| search[Search server]
+    search --> map["map: filter,<br/>partial aggregates"]
+    map -.reads.-> buffer
+    map -.reads.-> seg
+    map --> reduce["reduce: merge,<br/>rest of the pipeline"]
+    coord[Coordinator] -->|"same map step<br/>on every node"| search
+```
+
+- **One number replaces a manifest.** Buffer *n* is protected by WAL *n* and becomes segment *n*. If segment *n* exists after a crash, WAL *n* is obsolete; otherwise it is replayed. Segments appear by an atomic rename, so an event is never lost or doubled between the two.
+- **The index proposes, the predicate decides.** Postings return a superset of the matching events, and the filter is evaluated on each of them. A mistake in the index logic is found by a test that compares it with a full scan.
+- **Partial aggregates are mergeable.** `avg` travels as sum and count, percentiles as a [DDSketch](https://www.vldb.org/pvldb/vol12/p2195-masson.pdf) with 1% relative error. The same code merges threads of one query and nodes of a cluster.
+- **Slow queries do not stop ingest.** An `httpd` handler blocks its event loop, so ingest and search are separate servers. When the disk falls behind, ingest answers 503 instead of using more memory.
+
+The HTTP layer is [my own epoll server](https://github.com/jakubstanisz/high-performance-http-server), used as a library. File formats, durability and the grammar are in [docs/DESIGN.md](docs/DESIGN.md), rejected alternatives in [docs/DECISIONS.md](docs/DECISIONS.md).
+
+### Query language
+
+`words`, `"a phrase"`, `prefix*`, `field=value`, `!= < <= > >=`, `AND OR NOT ( )`, then `| where`, `| stats`, `| timechart span=5m`, `| sort`, `| head`, `| anomalies`. Aggregates: `count sum avg min max pNN`, with `as` and `by`. Fields come from JSON events and `key=value` text at search time.
+
+### HEC compatibility
+
+`/services/collector`, `/services/collector/event` and `/services/collector/health`, with `Authorization: Splunk <token>`, batched events, `time host source sourcetype event fields`, and Splunk's status codes. Not supported: the raw endpoint, indexer acknowledgement, several tokens or indexes (`index` is ignored), Basic and query-string authorization, batches as a JSON array. The error field `invalid-event-number` follows Splunk's behaviour as I know it; I did not find it in the current documentation.
+
+## Measurements
+
+Apple M5, 10 cores, macOS, Release build. 2,000,000 generated events, 190 MB of raw text. Client and server share the machine (loopback). Reproduce with `python3 bench/run.py`; raw data in [bench/results.json](bench/results.json). It is a laptop with other programs running: medians differed by up to about 50% between runs.
+
+| Ingest | events/s, median of 3 | request p50 | p99 |
+|---|---:|---:|---:|
+| 100 events per request, fsync every 200 ms | 644,384 | 0.14 ms | 0.29 ms |
+| 100 events per request, fsync before each reply | 47,400 | 7.97 ms | 13.00 ms |
+| 1 event per request, fsync every 200 ms | 89,796 | 0.04 ms | 0.09 ms |
+
+In the first row the client was told to slow down (503) 375 times: building segments is the limit, not HTTP or the WAL. On disk the data takes 104 MB including the index, 1.83 times less than the raw text.
+
+| Query (4 threads) | with index, p50 | p99 | full scan, p50 | blocks read |
+|---|---:|---:|---:|---:|
+| one request id | 0.4 ms | 0.9 ms | 118.9 ms | 1 / 2158 |
+| newest 100 with `level=ERROR` | 1.0 ms | 1.4 ms | 1.3 ms | 5 / 2158 |
+| last 5 minutes, `avg` by host | 26.9 ms | 35.8 ms | 25.7 ms | 179 / 2158 |
+| `"failed password" root`, count by host | 62.9 ms | 67.9 ms | 125.9 ms | 2157 / 2158 |
+| `level=ERROR`, count by message | 61.5 ms | 69.6 ms | 101.1 ms | 2158 / 2158 |
+| `status>=500`, count and p95 by host | 112.4 ms | 210.0 ms | 113.4 ms | 2158 / 2158 |
+
+The index is worth 280x for a rare term and only about 2x for a common one, because matches are then spread over every block. Range conditions do not use it at all.
+
+**Two optimizations, measured one at a time** on `status>=500 | stats count p95(duration_ms) by host`: the profile showed 57% of the time in building a list of all fields of each event. Looking up only the needed ones took the median from 482 to 297 ms. Scanning segments on 4 threads took it to 88 ms in the same session.
+
+### Anomaly detection
+
+`| timechart ... | anomalies` compares each value with the rolling median of its series, in units of the MAD. This is a statistical rule, not a trained model. On 23 files of the [Numenta Anomaly Benchmark](https://github.com/numenta/NAB), with parameters chosen on 24 other files:
+
+| Method | precision | recall | F1 |
+|---|---:|---:|---:|
+| rolling median / MAD (this project) | 0.15 | 0.82 | 0.26 |
+| fixed threshold | 0.36 | 0.22 | 0.27 |
+| Isolation Forest (scikit-learn) | 0.20 | 0.65 | 0.31 |
+
+It finds most labelled anomalies but raises many false alarms, and Isolation Forest is better overall. I kept the simple rule because it needs no training, explains itself (`expected`, `score`) and runs inside a query. It suits narrowing down a chart, not paging someone at night. The protocol is in [eval/evaluate.py](eval/evaluate.py) and is simpler than NAB's own score.
+
+## Verification
+
+- **Crash test:** a real server gets `SIGKILL` at random moments under four writers. After the restart every acknowledged event is there exactly once, batches are whole, refused ones are absent.
+- **Differential test:** 400 random filters over random data; index, full scan and a separate reference evaluation must agree.
+- **Fuzzing:** query engine, WAL replay and segment reader with libFuzzer, about 4.5 million runs in total without a finding.
+- **Damage:** flipping any single byte of a small segment or a WAL record is detected.
+- **Sanitizers:** the whole suite, crash test included, passes under ASan + UBSan and under TSan.
+- **Injected defects:** five deliberate bugs were put into the code. Four were caught at once; the fifth showed a missing test, which was added.
+
+The benchmark also found a bug: with several threads `avg` changed in its 15th digit from run to run, because sums were added in a different order. Sums now carry their rounding error.
+
+## Limitations
+
+- **Tested on macOS only so far.** The CI workflow covers Linux, Docker and the Compose cluster, but it has not run yet. Locally, all sources also pass a GCC 16 syntax check.
+- The search API has no authentication. Everything listens on 127.0.0.1 unless told otherwise.
+- No TLS, no replication: when a node is down its data is missing, and the result says so (`"partial": true`). Surviving that would need every WAL record on several nodes and an agreement about which copy leads, for example with Raft.
+- Delivery is at-least-once. A client that repeats a request after a timeout can store it twice.
+- Long queries can occupy all search workers. Small segments are never compacted.
+- Power loss was not tested, only process crashes.
+
+## AI-assisted
+
+This project was built with an AI agent (Claude Code). I set the goal, the scope and the constraints, and it builds on my HTTP server; the agent designed the details and wrote the code, tests and documentation. Correctness rests on the checks above, not on the agent's word.
+
+[MIT](LICENSE)

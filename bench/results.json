@@ -1,0 +1,365 @@
+{
+ "machine": "Apple M5, 10 cores, Darwin 27.2.0",
+ "events": 2000000,
+ "ingest": [
+  {
+   "name": "fsync interval, batch 100",
+   "events": 2000000,
+   "runs": [
+    {
+     "events": 2000000,
+     "bytes": 408371347,
+     "seconds": 3.591,
+     "events_per_second": 556910,
+     "mb_per_second": 113.7,
+     "p50_ms": 0.153,
+     "p99_ms": 1.372,
+     "busy_replies": 440
+    },
+    {
+     "events": 2000000,
+     "bytes": 408371347,
+     "seconds": 3.104,
+     "events_per_second": 644384,
+     "mb_per_second": 131.6,
+     "p50_ms": 0.145,
+     "p99_ms": 0.287,
+     "busy_replies": 375
+    },
+    {
+     "events": 2000000,
+     "bytes": 408371347,
+     "seconds": 2.948,
+     "events_per_second": 678432,
+     "mb_per_second": 138.5,
+     "p50_ms": 0.14,
+     "p99_ms": 0.246,
+     "busy_replies": 356
+    }
+   ]
+  },
+  {
+   "name": "fsync always, batch 100",
+   "events": 40000,
+   "runs": [
+    {
+     "events": 40000,
+     "bytes": 8167738,
+     "seconds": 0.848,
+     "events_per_second": 47148,
+     "mb_per_second": 9.6,
+     "p50_ms": 7.973,
+     "p99_ms": 13.055,
+     "busy_replies": 0
+    },
+    {
+     "events": 40000,
+     "bytes": 8167738,
+     "seconds": 0.844,
+     "events_per_second": 47400,
+     "mb_per_second": 9.7,
+     "p50_ms": 7.974,
+     "p99_ms": 12.998,
+     "busy_replies": 0
+    },
+    {
+     "events": 40000,
+     "bytes": 8167738,
+     "seconds": 0.826,
+     "events_per_second": 48429,
+     "mb_per_second": 9.9,
+     "p50_ms": 7.972,
+     "p99_ms": 12.04,
+     "busy_replies": 0
+    }
+   ]
+  },
+  {
+   "name": "fsync interval, batch 1",
+   "events": 100000,
+   "runs": [
+    {
+     "events": 100000,
+     "bytes": 20418101,
+     "seconds": 1.132,
+     "events_per_second": 88306,
+     "mb_per_second": 18.0,
+     "p50_ms": 0.04,
+     "p99_ms": 0.092,
+     "busy_replies": 0
+    },
+    {
+     "events": 100000,
+     "bytes": 20418101,
+     "seconds": 1.114,
+     "events_per_second": 89796,
+     "mb_per_second": 18.3,
+     "p50_ms": 0.04,
+     "p99_ms": 0.091,
+     "busy_replies": 0
+    },
+    {
+     "events": 100000,
+     "bytes": 20418101,
+     "seconds": 1.065,
+     "events_per_second": 93864,
+     "mb_per_second": 19.2,
+     "p50_ms": 0.038,
+     "p99_ms": 0.088,
+     "busy_replies": 0
+    }
+   ]
+  }
+ ],
+ "queries": [
+  {
+   "name": "rare token",
+   "query": "8edf288130206578 | stats count",
+   "index": {
+    "p50_ms": 0.4285000000017192,
+    "p99_ms": 0.9257080000004692,
+    "runs": 50,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 0,
+     "segments_skipped_by_index": 16,
+     "blocks": 2158,
+     "blocks_read": 1,
+     "events_scanned": 1,
+     "events_matched": 1,
+     "elapsed_ms": 0.316
+    }
+   },
+   "scan": {
+    "p50_ms": 118.89383300000134,
+    "p99_ms": 124.2622080000011,
+    "runs": 8,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 0,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 2158,
+     "events_scanned": 2000000,
+     "events_matched": 1,
+     "elapsed_ms": 120.204
+    }
+   }
+  },
+  {
+   "name": "two terms",
+   "query": "\"failed password\" root | stats count by host",
+   "index": {
+    "p50_ms": 62.92529199999919,
+    "p99_ms": 67.93179100000302,
+    "runs": 50,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 0,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 2157,
+     "events_scanned": 37851,
+     "events_matched": 37851,
+     "elapsed_ms": 62.006
+    }
+   },
+   "scan": {
+    "p50_ms": 125.90245800000233,
+    "p99_ms": 133.93124999999984,
+    "runs": 8,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 0,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 2158,
+     "events_scanned": 2000000,
+     "events_matched": 37851,
+     "elapsed_ms": 121.179
+    }
+   }
+  },
+  {
+   "name": "one field value",
+   "query": "level=ERROR | stats count by msg",
+   "index": {
+    "p50_ms": 61.54783400000241,
+    "p99_ms": 69.59904100000003,
+    "runs": 50,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 0,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 2158,
+     "events_scanned": 22996,
+     "events_matched": 22996,
+     "elapsed_ms": 61.962
+    }
+   },
+   "scan": {
+    "p50_ms": 101.13700000000136,
+    "p99_ms": 102.20733300000262,
+    "runs": 8,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 0,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 2158,
+     "events_scanned": 2000000,
+     "events_matched": 22996,
+     "elapsed_ms": 100.796
+    }
+   }
+  },
+  {
+   "name": "numeric range",
+   "query": "sourcetype=nginx status>=500 | stats count p95(duration_ms) by host",
+   "index": {
+    "p50_ms": 112.35899999999788,
+    "p99_ms": 210.0198750000004,
+    "runs": 50,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 0,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 2158,
+     "events_scanned": 1199596,
+     "events_matched": 19135,
+     "elapsed_ms": 111.758
+    }
+   },
+   "scan": {
+    "p50_ms": 113.35208300000232,
+    "p99_ms": 119.24991699999765,
+    "runs": 8,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 0,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 2158,
+     "events_scanned": 2000000,
+     "events_matched": 19135,
+     "elapsed_ms": 111.099
+    }
+   }
+  },
+  {
+   "name": "aggregate everything",
+   "query": "| stats count by sourcetype",
+   "index": {
+    "p50_ms": 76.29754200000605,
+    "p99_ms": 86.81304200000284,
+    "runs": 50,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 0,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 2158,
+     "events_scanned": 2000000,
+     "events_matched": 2000000,
+     "elapsed_ms": 73.041
+    }
+   },
+   "scan": {
+    "p50_ms": 85.80358300000057,
+    "p99_ms": 137.71433299999813,
+    "runs": 8,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 0,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 2158,
+     "events_scanned": 2000000,
+     "events_matched": 2000000,
+     "elapsed_ms": 137.432
+    }
+   }
+  },
+  {
+   "name": "newest 100 events",
+   "query": "level=ERROR",
+   "index": {
+    "p50_ms": 1.0346659999953545,
+    "p99_ms": 1.4438749999996503,
+    "runs": 50,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 16,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 5,
+     "events_scanned": 120,
+     "events_matched": 120,
+     "elapsed_ms": 0.701
+    }
+   },
+   "scan": {
+    "p50_ms": 1.3259580000024584,
+    "p99_ms": 1.4947500000062064,
+    "runs": 8,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 16,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 5,
+     "events_scanned": 3989,
+     "events_matched": 120,
+     "elapsed_ms": 0.967
+    }
+   }
+  },
+  {
+   "name": "last 5 minutes",
+   "query": "sourcetype=nginx | stats avg(duration_ms) by host",
+   "index": {
+    "p50_ms": 26.85716599999921,
+    "p99_ms": 35.77004200000289,
+    "runs": 50,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 14,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 179,
+     "events_scanned": 98178,
+     "events_matched": 98178,
+     "elapsed_ms": 26.808
+    }
+   },
+   "scan": {
+    "p50_ms": 25.66962499999903,
+    "p99_ms": 27.40445800000657,
+    "runs": 8,
+    "stats": {
+     "segments": 17,
+     "segments_skipped_by_time": 14,
+     "segments_skipped_by_index": 0,
+     "blocks": 2158,
+     "blocks_read": 179,
+     "events_scanned": 163641,
+     "events_matched": 98178,
+     "elapsed_ms": 25.412
+    }
+   }
+  }
+ ],
+ "storage": {
+  "events": 2000000,
+  "segments": 17,
+  "segment_bytes": 103826610,
+  "segment_raw_bytes": 189569663,
+  "buffered_events": 0,
+  "buffered_bytes": 0,
+  "sealed_buffers": 0,
+  "unreadable_segments": 0,
+  "flush_failures": 0
+ }
+}
