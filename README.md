@@ -11,7 +11,7 @@ brew install cmake epoll-shim simdjson zstd googletest                          
 sudo apt install build-essential cmake git libsimdjson-dev libzstd-dev libgtest-dev   # Ubuntu 24.04
 
 ./scripts/demo.sh            # builds, sends 1,000,000 generated events, runs queries, then open http://localhost:8089
-                             # new events keep arriving, and every few minutes one host has a bad minute
+                             # new events keep arriving, and every few minutes one host has a bad minute and an alert fires
 ./scripts/demo_cluster.sh    # three nodes and a coordinator; one node is stopped halfway
 ```
 
@@ -34,11 +34,19 @@ curl localhost:8088/services/collector/event -H 'Authorization: Splunk secret' \
 curl localhost:8089/api/v1/search -d '{"query": "level=ERROR | stats count by host", "earliest": "-15m"}'
 ```
 
+Your own log files, followed as they grow:
+
+```bash
+./build/miniobserver agent --token secret --files '/var/log/nginx/*.log' --sourcetype nginx
+```
+
 ## How it works
 
 ```mermaid
 flowchart LR
-    client(["Clients"]) -->|"HEC, port 8088"| ingest[Ingest server]
+    files[("Log files")] --> agent[Agent]
+    agent -->|"HEC, port 8088"| ingest[Ingest server]
+    client(["Other clients"]) --> ingest
     ingest --> wal[("WAL n")]
     ingest --> buffer["Buffer n<br/>in memory"]
     buffer -->|"flusher thread"| seg[("Segment n<br/>zstd blocks + inverted index")]
@@ -47,6 +55,8 @@ flowchart LR
     map -.reads.-> buffer
     map -.reads.-> seg
     map --> reduce["reduce: merge,<br/>rest of the pipeline"]
+    alerts[Alerts] -->|"every minute"| map
+    alerts -->|"on a change"| hook(["Webhook"])
     coord[Coordinator] -->|"same map step<br/>on every node"| search
 ```
 
@@ -56,6 +66,25 @@ flowchart LR
 - **Slow queries do not stop ingest.** An `httpd` handler blocks its event loop, so ingest and search are separate servers. When the disk falls behind, ingest answers 503 instead of using more memory.
 
 The HTTP layer is [my own epoll server](https://github.com/jakubstanisz/high-performance-http-server), used as a library. File formats, durability and the grammar are in [docs/DESIGN.md](docs/DESIGN.md), rejected alternatives in [docs/DECISIONS.md](docs/DECISIONS.md).
+
+### Agent
+
+`miniobserver agent` follows log files and sends new lines to a server.
+
+- A file is recognized by its inode and a checksum of its first bytes, so rotation by rename and by truncation both work, also when it happens while the agent is stopped.
+- The position moves only after the server has accepted the lines. If the server is down or busy, the agent waits: the log file is the queue.
+- The time of an event is read from the line (ISO 8601, web server and syslog forms). Lines in the common or combined log format of nginx and Apache get the fields `client method path status bytes user_agent`.
+
+### Alerts
+
+An alert is a query that the server runs by itself, for example `status>=500 | stats count by host`, more than 100 in the last minute. It is reported when it starts and when it ends, on the page and to a webhook (`--webhook http://...`), and survives a restart. If a node of the cluster does not answer, an alert that is firing does not end: missing data is not good news.
+
+![One alert is firing, with the value and its limit](docs/alerts.jpg)
+
+```bash
+curl localhost:8089/api/v1/alerts -H 'Content-Type: application/json' -d '{"name": "Errors", "query": "status>=500 | stats count by host",
+     "window_s": 60, "every_s": 10, "condition": "above", "threshold": 100}'
+```
 
 ### Web page
 
@@ -117,6 +146,7 @@ It finds most labelled anomalies but raises many false alarms, and Isolation For
 ## Verification
 
 - **Crash test:** a real server gets `SIGKILL` at random moments under four writers. After the restart every acknowledged event is there exactly once, batches are whole, refused ones are absent.
+- **Agent crash test:** the agent is killed again and again while a program writes and rotates its log, and the server is restarted once. Every line arrives; some arrive twice.
 - **Differential test:** 400 random filters over random data; index, full scan and a separate reference evaluation must agree.
 - **Fuzzing:** query engine, WAL replay and segment reader with libFuzzer, about 4.5 million runs in total without a finding.
 - **Damage:** flipping any single byte of a small segment or a WAL record is detected.
@@ -131,7 +161,9 @@ The benchmark also found a bug: with several threads `avg` changed in its 15th d
 - The search API has no authentication. Everything listens on 127.0.0.1 unless told otherwise.
 - No TLS, no replication: when a node is down its data is missing, and the result says so (`"partial": true`). Surviving that would need every WAL record on several nodes and an agreement about which copy leads, for example with Raft.
 - The page was checked by hand in one browser engine (Chromium). Automated tests cover its query text functions, axis steps and choice of chart.
-- Delivery is at-least-once. A client that repeats a request after a timeout can store it twice.
+- Delivery is at-least-once. A client that repeats a request after a timeout can store it twice, and so does an agent that was killed before it saved its position (every 200 ms).
+- The agent sends every line as its own event, so a stack trace is many events. A file that is rotated twice while the agent is stopped is only found if the pattern matches its new name (`app.log*`), and compressed files are not read.
+- Alerts run one after another. There is no "for at least 5 minutes" and no silencing, and a group that sends nothing has no row, so "less than" cannot see it with `by`. The webhook is plain HTTP without a signature.
 - Long queries can occupy all search workers. Small segments are never compacted.
 - Power loss was not tested, only process crashes.
 

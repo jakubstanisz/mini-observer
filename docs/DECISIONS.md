@@ -28,3 +28,16 @@ Format: what was chosen, what was rejected, why.
    are written by hand.
 13. **The histogram is a second query.** The event search stops as soon as it has the newest
    events, so it cannot count all of them. Two requests keep the list fast.
+14. **The agent is a subcommand that speaks HEC.** One binary to install, and it can also send
+   to Splunk's own endpoint in principle (not tried). Rejected: inotify and kqueue. Reading the
+   size of a few files four times a second costs little and works the same everywhere.
+15. **A file is an inode and a checksum of its head.** The path alone breaks on rename, the inode
+   alone on truncation and reuse. Not detected: a file that is truncated and then grows past the
+   old position with the same first 256 bytes.
+16. **The webhook is an option of the server, not of an alert.** The API has no login, so an
+   address in an alert would let anyone who reaches it send requests from this machine.
+17. **Checks at multiples of the interval, one second late.** Windows of successive checks touch
+   exactly. Starting each check "a minute after the last one" would leave small gaps. An event
+   that needs more than a second to arrive can still be missed if window and interval are equal.
+18. **An uncertain answer changes nothing.** With a node missing, "more than" can still be
+   proven and "less than" cannot. Rejected: treating errors as an alert of their own.

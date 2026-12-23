@@ -59,6 +59,7 @@ jobs:
           for n in node1 node2 node3; do docker compose exec -T $n loadgen --token demo-token --events 3000; done
           ask() { curl -fs localhost:8089/api/v1/search -d '{"query":"| stats count"}'; }
           ask | tee all.json; grep -q '"rows":\[\[9000\]\]' all.json; grep -q '"partial":false' all.json
+          curl -fs localhost:8089/api/v1/alerts -H 'Content-Type: application/json' -d '{"name":"any","query":"| stats count","threshold":1}'
           docker compose stop node2
           ask | tee two.json; grep -q '"rows":\[\[6000\]\]' two.json; grep -q '"partial":true' two.json
           docker compose down -v

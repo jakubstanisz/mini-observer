@@ -82,6 +82,7 @@ Delivery is at-least-once: a client that times out and retries may store a batch
   blocks its worker; separate servers keep that away from ingest.
 - **Flusher**: one thread that builds segments and applies retention.
 - **Syncer**: one thread, only in `interval` mode.
+- **Alert checker** and, with a webhook, **notifier**: one thread each.
 - **Search helpers**: a query scans segments on up to `--search-threads` threads. Each builds
   its own partial result and they are merged at the end. "Newest N" queries use one thread,
   because they usually stop after a few blocks.
@@ -150,6 +151,34 @@ coordinator with their partial result.
 For each series (the text columns of a table) a value `x` is compared with the median `m` of
 the preceding `window` values: `score = (x - m) / max(1.4826 * MAD, 1% of |m|)`. Rows with
 `|score| > threshold` get `anomaly=1`. The first `window / 2` rows of a series are not judged.
+
+## Agent
+
+One thread. Each round looks for files matching the patterns, reads at most 256 KiB of new
+lines from each and sends them as one request. After HTTP 200 the position moves; it is saved
+every 200 ms (`write tmp, fsync, rename`) as `inode offset head_length crc32c(head) path`, where
+the head is the first 256 bytes or everything before the position, if that is less.
+
+- *Renamed:* the open file is read until it has not grown for a minute, then left.
+- *Renamed while stopped:* its directory is searched for the saved inode and head.
+- *Truncated:* the size is below the position, or the head differs. It is read from the start.
+- *Refused:* 5xx and network errors are repeated after 0.1 to 5 s. Other errors (a wrong token)
+  end the agent, because repeating cannot help and skipping would lose lines.
+
+A line without a timestamp gets the time of the last line that had one. Lines above 64 KiB are
+split. Bytes that are not UTF-8 become U+FFFD, because JSON cannot carry them.
+
+## Alerts
+
+`alerts.json` in the data directory holds rules, states and the last 100 changes, and is
+rewritten atomically at every change. One thread runs the due queries in turn, over
+`[t - window, t)` where `t` is a multiple of the interval. The last column of each row is
+compared with the threshold; one row beyond it is enough. A second thread calls the webhook,
+in order, with pauses of 1 to 60 s after failures, for up to an hour per change.
+A coordinator has no data directory; it keeps alerts if started with `--alerts FILE`.
+
+`POST` and `PUT` require `Content-Type: application/json`. A browser may not send that to
+another site without asking first, so a foreign page cannot create alerts on `localhost`.
 
 ## Main risks
 

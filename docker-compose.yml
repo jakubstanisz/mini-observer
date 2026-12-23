@@ -18,11 +18,13 @@ services:
     volumes: ["node3:/data"]
   coordinator:
     image: miniobserver
-    command: ["coordinate", "--nodes", "node1:8089,node2:8089,node3:8089", "--bind", "0.0.0.0"]
+    command: ["coordinate", "--nodes", "node1:8089,node2:8089,node3:8089", "--bind", "0.0.0.0", "--alerts", "/data/alerts.json"]
+    volumes: ["coordinator:/data"]
     ports: ["127.0.0.1:8089:8089"]
     depends_on: [node1, node2, node3]
 
 volumes:
+  coordinator:
   node1:
   node2:
   node3:
