@@ -15,6 +15,7 @@
   <nav aria-label="Pages">
     <a href="#/search" data-page="search">Search</a>
     <a href="#/dashboard" data-page="dashboard">Dashboard</a>
+    <a href="#/alerts" data-page="alerts">Alerts <span id="firing" class="count" role="img" hidden></span></a>
   </nav>
   <p id="storage" class="storage"></p>
   <label class="theme">Theme
@@ -60,6 +61,7 @@
       <button type="button" role="tab" id="tab-engine" aria-controls="engine" data-view="engine">How it ran</button>
     </div>
     <p id="status" role="status"></p>
+    <a id="to-alert" class="link" href="#/alerts" hidden>Create alert</a>
   </div>
   <section id="results" role="tabpanel" aria-labelledby="tab-results">
     <div id="histogram" class="panel" hidden></div>
@@ -85,6 +87,48 @@
   <div id="numbers" class="numbers panel"></div>
   <div id="panels" class="panels"></div>
 </main>
+
+<main id="alerts" hidden>
+  <div class="bar">
+    <h1>Alerts</h1>
+    <p id="alert-status" role="status"></p>
+    <button type="button" id="add-alert">Add alert</button>
+  </div>
+  <ul id="alert-list" class="alerts panel" hidden></ul>
+  <div id="alert-empty" class="panel empty" hidden>
+    <h2>No alerts yet</h2>
+    <p>An alert is a query that the server runs by itself, also when this page is closed. It fires when the result
+      is above or below a number, for example more than 100 server errors in 5 minutes.</p>
+    <button type="button" class="primary" id="alert-first">Add the first alert</button>
+  </div>
+  <section id="alert-history" hidden>
+    <h2>What changed</h2>
+    <ol id="alert-changes" class="changes panel"></ol>
+  </section>
+  <p id="alert-note" class="hint"></p>
+</main>
+
+<dialog id="alert-dialog" aria-labelledby="alert-heading">
+  <form method="dialog">
+    <h2 id="alert-heading">Add alert</h2>
+    <label>Name <input id="alert-name" required maxlength="80"></label>
+    <label>Query <textarea id="alert-query" rows="3" spellcheck="false" required></textarea></label>
+    <p class="hint">The last column of the result is compared. With "by host" every host is compared on its own.</p>
+    <div class="pair">
+      <label>Fires when it is <select id="alert-condition"><option value="above">more than</option><option value="below">less than</option></select></label>
+      <label>Number <input id="alert-threshold" type="number" step="any" required></label>
+      <label>In the last <select id="alert-window"></select></label>
+      <label>Check every <select id="alert-every"></select></label>
+    </div>
+    <p id="alert-error" class="error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" id="alert-remove">Remove alert</button>
+      <span></span>
+      <button type="button" id="alert-cancel">Cancel</button>
+      <button type="button" class="primary" id="alert-save">Save alert</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="panel-dialog" aria-labelledby="panel-heading">
   <form method="dialog">

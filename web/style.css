@@ -54,7 +54,7 @@ button.link:hover { text-decoration: underline; }
 .top { display: flex; align-items: center; gap: 8px 28px; flex-wrap: wrap; padding: 0 24px; border-bottom: 1px solid var(--rule); background: var(--panel); }
 .brand { font-size: 18px; font-weight: 700; color: var(--ink); text-decoration: none; padding: 12px 0; }
 .top nav { display: flex; gap: 20px; }
-.top nav a { color: var(--ink2); text-decoration: none; padding: 14px 0 11px; border-bottom: 3px solid transparent; }
+.top nav a { white-space: nowrap; color: var(--ink2); text-decoration: none; padding: 14px 0 11px; border-bottom: 3px solid transparent; }
 .top nav a:hover { color: var(--ink); }
 .top nav a[aria-current] { color: var(--ink); border-color: var(--pen); font-weight: 600; }
 .storage { margin-left: auto; color: var(--ink2); font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -224,7 +224,43 @@ dialog textarea { font: 14px/1.5 var(--code); resize: vertical; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .actions span { flex: 1; }
 
+/* Alerts */
+.count { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 2px; border-radius: 10px; background: var(--bad); color: var(--panel); font-size: 13px; font-weight: 600; line-height: 20px; text-align: center; }
+#alerts .bar { margin-top: 0; }
+#alerts .bar > p { margin-right: auto; }
+#alerts > .hint { margin-top: 14px; }
+.alerts, .changes { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+.alerts > li { display: grid; grid-template-columns: 130px minmax(0, 1fr) 170px 84px; gap: 6px 24px; padding: 16px 20px 18px 16px; border-left: 4px solid transparent; }
+.alerts > li + li { border-top: 1px solid var(--rule); }
+.alerts > .firing { border-left-color: var(--bad); }
+.alerts > .unknown { border-left-color: var(--warn); }
+.alerts small { display: block; color: var(--ink2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.verdict strong { font-size: 17px; }
+.firing .verdict strong, .firing .value strong { color: var(--bad); }
+.rule p { color: var(--ink2); font-size: 14px; }
+.rule .error { color: var(--bad); margin-top: 6px; }
+.rule .detail { color: var(--ink); font-weight: 600; margin-top: 6px; }
+.rule code { display: block; margin-top: 6px; font: 13px/1.5 var(--code); overflow-wrap: anywhere; }
+.value strong { font-size: 24px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.gauge { position: relative; height: 6px; margin: 7px 0 5px; background: var(--stripe); border-radius: 3px; }
+.gauge i { display: block; height: 100%; border-radius: 3px; background: var(--s1); }
+.firing .gauge i { background: var(--bad); }
+.gauge b { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); }
+.alerts .acts { display: flex; gap: 14px; justify-content: flex-end; align-items: baseline; font-size: 14px; }
+#alert-history h2 { margin: 28px 0 10px; }
+.changes li { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 2px 16px; padding: 7px 16px; border-left: 4px solid transparent; }
+.changes li:nth-child(even) { background: var(--stripe); }
+.changes .firing { border-left-color: var(--bad); }
+.changes time, .changes small { color: var(--ink2); font-size: 14px; font-variant-numeric: tabular-nums; }
+.changes span { overflow-wrap: anywhere; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.pair select, .pair input { width: 100%; }
+
 @media (max-width: 860px) {
+  .alerts > li { grid-template-columns: minmax(0, 1fr) auto; padding: 14px 14px 16px 11px; }
+  .alerts .rule { grid-column: 1 / -1; order: 1; }
+  .alerts .value { grid-column: 1 / -1; order: 2; }
+  .changes li { grid-template-columns: minmax(0, 1fr); padding: 8px 14px 8px 11px; }
   main { padding: 14px 14px 48px; }
   .top { padding: 0 14px; column-gap: 18px; }
   .top nav { flex: 1; }
@@ -247,7 +283,7 @@ dialog textarea { font: 14px/1.5 var(--code); resize: vertical; }
   .numbers strong { font-size: 22px; }
 }
 @media (max-width: 600px) {
-  .top nav { flex: 1 0 60%; }
+  .top nav { flex: 1 0 60%; gap: 14px; font-size: 14px; }
   .storage { flex: 1; margin: 0; }
   .theme { padding-bottom: 6px; }
   .numbers header { display: contents; }

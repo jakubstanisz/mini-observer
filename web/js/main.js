@@ -1,4 +1,5 @@
 // Pages, header and theme.
+import * as alerts from "./alerts.js";
 import {storage} from "./api.js";
 import * as dashboard from "./dashboard.js";
 import {$, bytes, compact, plural} from "./dom.js";
@@ -6,16 +7,18 @@ import * as search from "./search.js";
 
 function route() {
   const [path, params = ""] = location.hash.slice(1).split("?");
-  const page = path === "/dashboard" ? "dashboard" : "search";
-  for (const id of ["search", "dashboard"]) $(id).hidden = id !== page;
+  const page = {"/dashboard": "dashboard", "/alerts": "alerts"}[path] ?? "search";
+  for (const id of ["search", "dashboard", "alerts"]) $(id).hidden = id !== page;
   for (const a of document.querySelectorAll("[data-page]")) {
     if (a.dataset.page === page) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  document.title = page === "dashboard" ? "Dashboard, MiniObserver" : "MiniObserver";
-  if (page === "dashboard") return dashboard.openDashboard();
-  dashboard.closeDashboard();
-  search.openSearch(new URLSearchParams(params));
+  document.title = {dashboard: "Dashboard, MiniObserver", alerts: "Alerts, MiniObserver", search: "MiniObserver"}[page];
+  if (page !== "dashboard") dashboard.closeDashboard();
+  if (page !== "alerts") alerts.closeAlerts();
+  if (page === "dashboard") dashboard.openDashboard();
+  else if (page === "alerts") alerts.openAlerts(new URLSearchParams(params));
+  else search.openSearch(new URLSearchParams(params));
 }
 
 async function showStorage() {
@@ -55,8 +58,10 @@ addEventListener("resize", () => {
 
 search.setup();
 dashboard.setup();
+alerts.setup();
 addEventListener("popstate", route);
 addEventListener("hashchange", route);
 route();
+alerts.refresh();  // also counts firing alerts in the header of the other pages
 showStorage();
 setInterval(showStorage, 5000);

@@ -24,6 +24,9 @@ export const plural = (n, word) => `${n.toLocaleString("en-US")} ${word}${n === 
 export const ms = v => `${v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString("en-US")} ms`;
 export const bytes = v => v < 1e6 ? `${Math.round(v / 1e3)} kB` : v < 1e9 ? `${(v / 1e6).toFixed(0)} MB` : `${(v / 1e9).toFixed(1)} GB`;
 
+export const duration = s => s % 86400 === 0 ? plural(s / 86400, "day") : s % 3600 === 0 ? plural(s / 3600, "hour")
+  : s % 60 === 0 ? plural(s / 60, "minute") : plural(s, "second");
+
 // sv-SE writes dates as 2026-12-23.
 export const day = t => new Date(t * 1000).toLocaleDateString("sv-SE");
 export const clock = t => new Date(t * 1000).toLocaleTimeString("sv-SE");

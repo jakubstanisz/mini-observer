@@ -32,6 +32,8 @@ function address(s) {
 }
 export const searchAddress = (query, range) => address({query, range, from: null, view: "results"});
 
+export const windowAddress = (query, from, to) => address({query, from, to, view: "results"});
+
 function go(change, replace = false) {
   const next = {...state, limit: PAGE, ...change}, to = address(next);
   state = next;
@@ -84,6 +86,9 @@ async function load() {
     $("error").textContent = result.warnings.length ? `Some data is missing. ${result.warnings.join(". ")}` : "";
     const s = result.stats, events = result.type === "events";
     $("status").textContent = `${events ? `${plural(result.rows.length, "event")} shown, found` : `${plural(result.rows.length, "row")} from ${plural(s.events_matched, "event")}`} in ${ms(s.elapsed_ms)}`;
+    // An alert compares one number per row; events are counted for it.
+    $("to-alert").hidden = /\|\s*timechart\b/i.test(query) || !query;
+    $("to-alert").href = `#/alerts?${new URLSearchParams({q: events ? `${selection(query)} | stats count` : query})}`;
     remember(result);
     showOutput();
     showView();
@@ -95,6 +100,7 @@ async function load() {
     $("error").textContent = e.message[0].toUpperCase() + e.message.slice(1);
     $("error").hidden = false;
     $("status").textContent = "";
+    $("to-alert").hidden = true;
     $("histogram").hidden = $("fields").hidden = true;
     $("output").replaceChildren();
     $("engine").replaceChildren();
