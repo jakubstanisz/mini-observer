@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="MiniObserver">
+  <rect width="128" height="128" rx="26" fill="#2340c0"/>
+  <g stroke-width="12" stroke-linecap="round">
+    <path d="M28 40h72M28 88h58" stroke="#fff"/>
+    <path d="M28 64h18M88 64h12" stroke="#fff"/>
+    <path d="M64 64h6" stroke="#ffc947"/>
+  </g>
+</svg>

@@ -1,12 +1,29 @@
+<div align="center">
+
+<img src="docs/logo.svg" width="96" alt="">
+
 # MiniObserver
 
-[![CI](https://github.com/jakubstanisz/mini-observer/actions/workflows/ci.yml/badge.svg)](https://github.com/jakubstanisz/mini-observer/actions/workflows/ci.yml)
+**Collect logs, search them in milliseconds and get told when something breaks.**
 
-A small log search engine in C++20. It collects logs from files or over HTTP, stores and indexes them, and answers queries in a subset of SPL, Splunk's query language.
+<p>
+  <a href="https://github.com/jakubstanisz/mini-observer/actions/workflows/ci.yml"><img src="https://github.com/jakubstanisz/mini-observer/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="CMakeLists.txt"><img src="https://img.shields.io/badge/C%2B%2B-20-blue" alt="C++ 20"></a>
+  <a href="CMakeLists.txt"><img src="https://img.shields.io/badge/CMake-3.28%2B-blue" alt="CMake 3.28+"></a>
+  <a href="#try-it"><img src="https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-blue" alt="Platform Linux and macOS"></a>
+  <a href="docker-compose.yml"><img src="https://img.shields.io/badge/Docker-Compose-blue" alt="Docker Compose"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License MIT"></a>
+</p>
+
+[Try it](#try-it) | [Features](#features) | [How it works](#how-it-works) | [Measurements](#measurements) | [Verification](#verification) | [Limitations](#limitations)
 
 ![A query counts server errors by host, one request is found among a million events, and an alert starts firing](docs/demo.gif)
 
-<sub>The demo from [Try it](#try-it), with the waiting cut out.</sub>
+<sub>The demo from <a href="#try-it">Try it</a>, with the waiting cut out.</sub>
+
+</div>
+
+A small log search engine in C++20. It collects logs from files or over HTTP, stores and indexes them, and answers queries in a subset of SPL, Splunk's query language.
 
 - **Collect:** a Splunk-compatible HTTP endpoint (HEC), and an [agent](#agent) that follows log files through rotation and restarts.
 - **Store:** a write-ahead log, then compressed segments with an inverted index. Acknowledged events survive `kill -9`.
