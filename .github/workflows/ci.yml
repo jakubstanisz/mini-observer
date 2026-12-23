@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Release, flags: -DCMAKE_BUILD_TYPE=Release }
+          - { name: ASan + UBSan, flags: -DCMAKE_BUILD_TYPE=Debug }
+          - { name: TSan, flags: -DCMAKE_BUILD_TYPE=Debug -DMOBS_SANITIZE_THREAD=ON }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtest-dev libsimdjson-dev libzstd-dev
+      - run: cmake -S . -B build ${{ matrix.flags }}
+      - run: cmake --build build --parallel
+      - run: ctest --test-dir build --output-on-failure --parallel 4
+
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t miniobserver .
+      - name: Smoke test
+        run: |
+          docker run -d --name mo -e MINIOBSERVER_TOKEN=ci -p 8088:8088 -p 8089:8089 miniobserver
+          for _ in $(seq 30); do curl -fs localhost:8089/healthz && break; sleep 1; done
+          docker exec mo loadgen --token ci --events 10000
+          curl -fs localhost:8089/api/v1/search -d '{"query":"| stats count"}' | tee answer.json
+          grep -q '"rows":\[\[10000\]\]' answer.json
+          docker stop mo && docker logs mo

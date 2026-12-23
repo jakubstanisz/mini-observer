@@ -56,6 +56,16 @@ TEST(Search, EventsNewestFirstAcrossBufferAndSegments) {
     EXPECT_EQ(db.text("x | sort _time | head 1"), "a x\n");
 }
 
+TEST(Search, EqualTimesShowTheLatestArrivalFirst) {
+    Db db;
+    for (const char* raw : {"a", "b", "c"}) {
+        db.add(5, raw);
+        db.store->flush();
+    }
+    EXPECT_EQ(db.text("| head 1"), "c\n");
+    EXPECT_EQ(db.text("| head 2"), "c\nb\n");
+}
+
 TEST(Search, Semantics) {
     Db db;
     db.add(1, "status=500 path=/a user=Bob msg=\"disk full\" ip=10.0.0.1");
