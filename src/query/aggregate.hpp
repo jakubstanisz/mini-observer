@@ -1,10 +1,12 @@
 // Mergeable aggregation: the partial state of `stats` and `timechart`.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -41,6 +43,20 @@ struct MemoryLimitExceeded : std::runtime_error {
     MemoryLimitExceeded() : std::runtime_error("query needs more memory than allowed; narrow the filter or the time range") {}
 };
 
+// Shared by all threads of one query.
+class MemoryBudget {
+public:
+    explicit MemoryBudget(std::size_t limit) : limit_(limit) {}
+    void charge(std::size_t bytes) {
+        if (used_.fetch_add(bytes, std::memory_order_relaxed) + bytes > limit_) throw MemoryLimitExceeded();
+    }
+    void release(std::size_t bytes) { used_.fetch_sub(bytes, std::memory_order_relaxed); }
+
+private:
+    const std::size_t limit_;
+    std::atomic<std::size_t> used_{0};
+};
+
 struct Table {
     std::vector<std::string> columns;
     std::vector<std::vector<Value>> rows;
@@ -49,7 +65,7 @@ struct Table {
 class Aggregator {
 public:
     // `spec` must outlive the aggregator.
-    Aggregator(const StatsCommand& spec, std::size_t memory_limit) : spec_(&spec), limit_(memory_limit) {}
+    Aggregator(const StatsCommand& spec, std::shared_ptr<MemoryBudget> budget) : spec_(&spec), budget_(std::move(budget)) {}
 
     using GetField = std::function<std::optional<std::string_view>(std::string_view)>;
     // Events lacking one of the "by" fields are not counted.
@@ -71,11 +87,10 @@ private:
     };
     // Key: encoded time bucket and "by" values.
     std::vector<State>& group(const std::string& key);
-    void charge(std::size_t bytes);
     void merge_state(State& into, const State& from);
 
     const StatsCommand* spec_;
-    std::size_t limit_, used_ = 0;
+    std::shared_ptr<MemoryBudget> budget_;
     std::unordered_map<std::string, std::vector<State>> groups_;
 };
 

@@ -27,6 +27,7 @@ struct SearchLimits {
     std::chrono::milliseconds timeout{30'000};
     std::size_t memory_bytes = 256u << 20;
     std::size_t max_rows = 10'000;
+    std::size_t threads = 4;  // segments of one query scanned at the same time
 };
 
 struct QueryTimeout : std::runtime_error {
@@ -47,6 +48,8 @@ struct Hit {
     std::uint64_t node = 0, gen = 0, ordinal = 0;
 };
 
+class PartialResult;
+
 // Parsed query split into its map and reduce halves.
 class Plan {
 public:
@@ -59,6 +62,7 @@ private:
     friend class PartialResult;
     friend class MapRun;
     friend struct Reducer;
+    friend PartialResult run_map(const Plan&, const Snapshot&, const SearchLimits&);
     Query query_;
     std::int64_t earliest_, latest_;
     bool use_index_;
@@ -71,7 +75,7 @@ private:
 
 class PartialResult {
 public:
-    PartialResult(const Plan& plan, const SearchLimits& limits);
+    PartialResult(const Plan& plan, std::shared_ptr<MemoryBudget> budget);
 
     ScanStats stats;
     std::vector<std::string> warnings;  // not empty: some data could not be read
@@ -89,7 +93,7 @@ private:
     bool wants(std::int64_t max_time) const;  // could an event this new still be kept?
 
     const Plan* plan_;
-    std::size_t memory_limit_, hit_bytes_ = 0;
+    std::shared_ptr<MemoryBudget> budget_;
     Aggregator aggregator_;
     std::vector<Hit> hits_;  // a heap with the oldest hit on top while top_n_ > 0
 };

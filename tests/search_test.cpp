@@ -272,7 +272,7 @@ TEST(Search, MergedPartialsEqualOneNode) {
                                 "code=2 | head 7", "code=3 | sort -ms _time | head 4", "| stats count by code | sort -count"}) {
         const SearchRequest r{q};
         const Plan plan(r);
-        PartialResult merged(plan, {});
+        PartialResult merged(plan, std::make_shared<MemoryBudget>(1u << 30));
         merged.merge_encoded(run_map(plan, a.store->snapshot(), {}).encode(), 0);
         merged.merge_encoded(run_map(plan, b.store->snapshot(), {}).encode(), 1);
         EXPECT_EQ(Db::show(run_reduce(plan, std::move(merged), {})), all.text(q)) << q;

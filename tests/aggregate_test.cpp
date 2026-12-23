@@ -46,7 +46,7 @@ TEST(Aggregator, MemoryLimit) {
     StatsCommand spec;
     spec.aggregates.push_back({Aggregate::Fn::Count, "", 0, "count"});
     spec.by = {"id"};
-    Aggregator a(spec, 10'000);
+    Aggregator a(spec, std::make_shared<MemoryBudget>(10'000));
     EXPECT_THROW(
         for (int i = 0; i < 1000; ++i) {
             const std::string id = std::to_string(i);

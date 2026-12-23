@@ -72,6 +72,7 @@ def main():
     a.add_argument("--events", type=int, default=2_000_000)
     a.add_argument("--repeat", type=int, default=3, help="ingest runs per mode")
     a.add_argument("--query-repeat", type=int, default=30)
+    a.add_argument("--search-threads", default="4")
     a.add_argument("--only", choices=["ingest", "queries"])
     a.add_argument("--out")
     args = a.parse_args()
@@ -107,7 +108,7 @@ def measure_queries(args, result):
     with tempfile.TemporaryDirectory() as data:
         with Server(args.build, data) as s:
             loadgen(args.build, s.ports["ingest"], args.events)
-        with Server(args.build, data) as s:  # restarting turns all buffers into segments
+        with Server(args.build, data, "--search-threads", args.search_threads) as s:  # restarting turns all buffers into segments
             st = s.call("GET", "/api/v1/stats")
             assert st["events"] == args.events and st["buffered_events"] == 0
             result["storage"] = st

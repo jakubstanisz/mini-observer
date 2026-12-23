@@ -1,7 +1,10 @@
 #include "query/executor.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <exception>
+#include <thread>
 #include <tuple>
 
 #include "query/filter.hpp"
@@ -58,9 +61,8 @@ namespace {
 const StatsCommand kNoStats{};
 }
 
-PartialResult::PartialResult(const Plan& plan, const SearchLimits& limits)
-    : plan_(&plan), memory_limit_(limits.memory_bytes),
-      aggregator_(plan.stats_ ? *plan.stats_ : kNoStats, limits.memory_bytes) {}
+PartialResult::PartialResult(const Plan& plan, std::shared_ptr<MemoryBudget> budget)
+    : plan_(&plan), budget_(budget), aggregator_(plan.stats_ ? *plan.stats_ : kNoStats, std::move(budget)) {}
 
 bool PartialResult::wants(std::int64_t max_time) const {
     return plan_->top_n_ == 0 || hits_.size() < plan_->top_n_ || max_time >= hits_.front().event.time_ms;
@@ -71,11 +73,10 @@ void PartialResult::add_hit(Hit h) {
     if (n > 0 && hits_.size() == n) {
         if (!newer(h, hits_.front())) return;
         std::pop_heap(hits_.begin(), hits_.end(), newer);
-        hit_bytes_ -= hits_.back().event.memory();
+        budget_->release(hits_.back().event.memory());
         hits_.pop_back();
     }
-    hit_bytes_ += h.event.memory();
-    if (hit_bytes_ > memory_limit_) throw MemoryLimitExceeded();
+    budget_->charge(h.event.memory());
     hits_.push_back(std::move(h));
     if (n > 0) std::push_heap(hits_.begin(), hits_.end(), newer);
 }
@@ -84,7 +85,10 @@ void PartialResult::merge(PartialResult&& o) {
     stats.merge(o.stats);
     warnings.insert(warnings.end(), o.warnings.begin(), o.warnings.end());
     aggregator_.merge(o.aggregator_);
-    for (Hit& h : o.hits_) add_hit(std::move(h));
+    for (Hit& h : o.hits_) {
+        budget_->release(h.event.memory());  // moved, not copied
+        add_hit(std::move(h));
+    }
 }
 
 std::string PartialResult::encode() const {
@@ -130,39 +134,23 @@ void PartialResult::merge_encoded(std::string_view data, std::uint64_t node) {
     if (!r.empty()) throw CorruptData("trailing bytes in partial result");
 }
 
+// Work of one thread of the map half.
 class MapRun {
 public:
-    MapRun(const Plan& p, const SearchLimits& l) : plan_(p), deadline_(Clock::now() + l.timeout), out_(p, l) {}
+    MapRun(const Plan& p, Clock::time_point deadline, std::shared_ptr<MemoryBudget> budget)
+        : plan_(p), deadline_(deadline), out_(p, std::move(budget)) {}
 
-    PartialResult run(const Snapshot& snapshot) {
-        for (const auto& b : snapshot.buffers) scan_buffer(b);
-
-        // Newest first, so that a "newest N" query can stop early.
-        auto segments = snapshot.segments;
-        std::sort(segments.begin(), segments.end(),
-                  [](const auto& a, const auto& b) { return a->max_time() > b->max_time(); });
-        for (const auto& s : segments) {
-            try {
-                scan_segment(*s);
-            } catch (const CorruptData& e) {
-                unreadable(*s, e.what());
-            } catch (const std::system_error& e) {
-                unreadable(*s, e.what());
-            }
+    void scan(const Segment& s) {
+        try {
+            scan_segment(s);
+        } catch (const CorruptData& e) {
+            unreadable(s, e.what());
+        } catch (const std::system_error& e) {
+            unreadable(s, e.what());
         }
-        return std::move(out_);
     }
 
-private:
-    void unreadable(const Segment& s, const std::string& why) {
-        out_.warnings.push_back("segment " + std::to_string(s.gen()) + " could not be read: " + why);
-    }
-    void check_deadline() const {
-        if (Clock::now() > deadline_) throw QueryTimeout();
-    }
-    bool overlaps(std::int64_t lo, std::int64_t hi) const { return hi >= plan_.earliest_ && lo < plan_.latest_; }
-
-    void scan_buffer(const BufferSnapshot& b) {
+    void scan(const BufferSnapshot& b) {
         std::uint64_t ordinal = 0;
         for (const auto& batch : b.batches) {
             check_deadline();
@@ -172,6 +160,17 @@ private:
             }
         }
     }
+
+    PartialResult take() { return std::move(out_); }
+
+private:
+    void unreadable(const Segment& s, const std::string& why) {
+        out_.warnings.push_back("segment " + std::to_string(s.gen()) + " could not be read: " + why);
+    }
+    void check_deadline() const {
+        if (Clock::now() > deadline_) throw QueryTimeout();
+    }
+    bool overlaps(std::int64_t lo, std::int64_t hi) const { return hi >= plan_.earliest_ && lo < plan_.latest_; }
 
     void scan_segment(const Segment& s) {
         ++out_.stats.segments;
@@ -230,8 +229,50 @@ private:
     EventFields fields_;
 };
 
-PartialResult run_map(const Plan& plan, const Snapshot& s, const SearchLimits& l) {
-    return MapRun(plan, l).run(s);
+PartialResult run_map(const Plan& plan, const Snapshot& snapshot, const SearchLimits& limits) {
+    const auto deadline = Clock::now() + limits.timeout;
+    const auto budget = std::make_shared<MemoryBudget>(limits.memory_bytes);
+
+    // Newest first, so that a "newest N" query can stop early.
+    auto segments = snapshot.segments;
+    std::sort(segments.begin(), segments.end(),
+              [](const auto& a, const auto& b) { return a->max_time() > b->max_time(); });
+    const std::size_t tasks = snapshot.buffers.size() + segments.size();
+
+    // Threads take buffers and segments from a common list.
+    std::atomic<std::size_t> next{0};
+    const auto work = [&](MapRun& run) {
+        for (std::size_t i; (i = next.fetch_add(1)) < tasks;) {
+            if (i < snapshot.buffers.size()) run.scan(snapshot.buffers[i]);
+            else run.scan(*segments[i - snapshot.buffers.size()]);
+        }
+    };
+
+    // "Newest N" stays on one thread: it usually ends after a few blocks, while parallel
+    // threads would read segments that the first one makes unnecessary.
+    const std::size_t threads = plan.top_n_ > 0 ? 1 : std::clamp<std::size_t>(tasks, 1, std::max<std::size_t>(limits.threads, 1));
+    std::vector<std::unique_ptr<MapRun>> runs;
+    for (std::size_t t = 0; t < threads; ++t) runs.push_back(std::make_unique<MapRun>(plan, deadline, budget));
+    std::vector<std::exception_ptr> errors(threads);
+    {
+        std::vector<std::jthread> helpers;
+        const auto guarded = [&](std::size_t t) {
+            try {
+                work(*runs[t]);
+            } catch (...) {
+                errors[t] = std::current_exception();
+                next = tasks;  // the others finish their current segment and stop
+            }
+        };
+        for (std::size_t t = 1; t < threads; ++t) helpers.emplace_back(guarded, t);
+        guarded(0);
+    }
+    for (const auto& e : errors) {
+        if (e) std::rethrow_exception(e);
+    }
+    PartialResult out = runs[0]->take();
+    for (std::size_t t = 1; t < threads; ++t) out.merge(runs[t]->take());
+    return out;
 }
 
 // Runs the remaining commands on either events or table rows.
@@ -321,7 +362,7 @@ struct Reducer {
     }
 
     void operator()(const StatsCommand& c) {
-        Aggregator agg(c, limits.memory_bytes);
+        Aggregator agg(c, std::make_shared<MemoryBudget>(limits.memory_bytes));
         for (std::size_t i = 0; i < size(); ++i) {
             with_row(i, [&](std::string_view, auto& get) {
                 std::int64_t time = 0;

@@ -75,15 +75,10 @@ QuantileSketch QuantileSketch::decode(ByteReader& r) {
     return s;
 }
 
-void Aggregator::charge(std::size_t bytes) {
-    used_ += bytes;
-    if (used_ > limit_) throw MemoryLimitExceeded();
-}
-
 std::vector<Aggregator::State>& Aggregator::group(const std::string& key) {
     const auto it = groups_.find(key);
     if (it != groups_.end()) return it->second;
-    charge(key.size() + 96 + spec_->aggregates.size() * sizeof(State));
+    budget_->charge(key.size() + 96 + spec_->aggregates.size() * sizeof(State));
     return groups_.emplace(key, spec_->aggregates.size()).first->second;
 }
 
@@ -118,7 +113,7 @@ void Aggregator::add(std::int64_t time_ms, const GetField& get) {
         if (a.fn == Aggregate::Fn::Percentile) {
             const std::size_t before = s.sketch.buckets();
             s.sketch.add(*n);
-            charge((s.sketch.buckets() - before) * kBucketBytes);
+            budget_->charge((s.sketch.buckets() - before) * kBucketBytes);
         }
     }
 }
@@ -130,7 +125,7 @@ void Aggregator::merge_state(State& into, const State& from) {
     into.max = std::max(into.max, from.max);
     const std::size_t before = into.sketch.buckets();
     into.sketch.merge(from.sketch);
-    charge((into.sketch.buckets() - before) * kBucketBytes);
+    budget_->charge((into.sketch.buckets() - before) * kBucketBytes);
 }
 
 void Aggregator::merge(const Aggregator& o) {

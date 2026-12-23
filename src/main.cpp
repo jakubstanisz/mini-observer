@@ -25,6 +25,7 @@ constexpr const char* kUsage = R"(usage: miniobserver serve --token TOKEN [optio
   --buffer-mb N         in-memory buffer per segment         (default 32)
   --retention-hours N   delete segments older than this      (default: keep)
   --max-disk-mb N       delete oldest segments above this    (default: keep)
+  --search-threads N    threads per query                    (default 4)
   --query-timeout-ms N                                       (default 30000)
 )";
 
@@ -95,6 +96,7 @@ int serve(Options opt, const sigset_t& signals) {
     c.store.buffer_bytes = opt.number("--buffer-mb", 32, 1, 1024) << 20;
     c.store.max_age = std::chrono::hours(opt.number("--retention-hours", 0, 1, 1'000'000));
     c.store.max_disk_bytes = opt.number("--max-disk-mb", 0, 1, 100'000'000) << 20;
+    c.limits.threads = opt.number("--search-threads", 4, 1, 256);
     c.limits.timeout = std::chrono::milliseconds(opt.number("--query-timeout-ms", 30'000, 1, 3'600'000));
     opt.finish();
 
