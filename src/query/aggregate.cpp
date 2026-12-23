@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace mobs {
 namespace {
@@ -107,7 +108,7 @@ void Aggregator::add(std::int64_t time_ms, const GetField& get) {
         const auto n = parse_number(*v);
         if (!n) continue;
         ++s.count;
-        s.sum += *n;
+        s.sum.add(*n);
         s.min = std::min(s.min, *n);
         s.max = std::max(s.max, *n);
         if (a.fn == Aggregate::Fn::Percentile) {
@@ -120,7 +121,7 @@ void Aggregator::add(std::int64_t time_ms, const GetField& get) {
 
 void Aggregator::merge_state(State& into, const State& from) {
     into.count += from.count;
-    into.sum += from.sum;
+    into.sum.merge(from.sum);
     into.min = std::min(into.min, from.min);
     into.max = std::max(into.max, from.max);
     const std::size_t before = into.sketch.buckets();
@@ -141,7 +142,7 @@ void Aggregator::encode(ByteWriter& w) const {
         w.str(key);
         for (const State& s : states) {
             w.varint(s.count);
-            w.fixed(s.sum);
+            s.sum.encode(w);
             w.fixed(s.min);
             w.fixed(s.max);
             s.sketch.encode(w);
@@ -162,7 +163,7 @@ void Aggregator::merge_encoded(ByteReader& r) {
         for (auto& state : mine) {
             State s;
             s.count = r.varint();
-            s.sum = r.fixed<double>();
+            s.sum = StableSum::decode(r);
             s.min = r.fixed<double>();
             s.max = r.fixed<double>();
             s.sketch = QuantileSketch::decode(r);
@@ -182,8 +183,8 @@ Table Aggregator::finish(std::size_t max_rows) const {
         if (a.fn == Aggregate::Fn::Count) return static_cast<double>(s.count);
         if (s.count == 0) return {};
         switch (a.fn) {
-            case Aggregate::Fn::Sum: return s.sum;
-            case Aggregate::Fn::Avg: return s.sum / static_cast<double>(s.count);
+            case Aggregate::Fn::Sum: return s.sum.value();
+            case Aggregate::Fn::Avg: return s.sum.value() / static_cast<double>(s.count);
             case Aggregate::Fn::Min: return s.min;
             case Aggregate::Fn::Max: return s.max;
             default:

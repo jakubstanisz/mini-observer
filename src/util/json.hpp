@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cmath>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "util/number.hpp"
 
@@ -41,7 +43,7 @@ public:
         out_ += '"';
         return *this;
     }
-    JsonWriter& number(double v) { return literal(format_number(v)); }
+    JsonWriter& number(double v) { return std::isfinite(v) ? literal(format_number(v)) : null(); }  // JSON has no inf
     JsonWriter& boolean(bool b) { return literal(b ? "true" : "false"); }
     JsonWriter& null() { return literal("null"); }
     std::string take() { return std::move(out_); }

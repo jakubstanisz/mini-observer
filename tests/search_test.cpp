@@ -278,3 +278,19 @@ TEST(Search, MergedPartialsEqualOneNode) {
         EXPECT_EQ(Db::show(run_reduce(plan, std::move(merged), {})), all.text(q)) << q;
     }
 }
+
+// Threads finish in a different order every time; the answer must not show it.
+TEST(Search, ParallelSumsAreReproducible) {
+    Db db;
+    std::mt19937 rng(9);
+    for (int s = 0; s < 12; ++s) {
+        for (int i = 0; i < 300; ++i) db.add(i, "ms=" + std::to_string(static_cast<double>(rng() % 1'000'000) / 1000));
+        db.store->flush();
+    }
+    const auto snap = db.store->snapshot();
+    SearchLimits one, many;
+    one.threads = 1;
+    many.threads = 8;
+    const auto expected = search({"| stats sum(ms) avg(ms)"}, snap, one).table.rows;
+    for (int i = 0; i < 100; ++i) ASSERT_EQ(search({"| stats sum(ms) avg(ms)"}, snap, many).table.rows, expected);
+}

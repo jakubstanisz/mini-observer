@@ -79,6 +79,13 @@ TEST(Http, SearchErrors) {
     }
 }
 
+TEST(Http, OverflowIsStillValidJson) {
+    TestNode n;
+    n.post(R"({"event":"v=1e308"}{"event":"v=1e308"})");
+    const auto r = n.query(R"q({"query":"| stats sum(v) max(v)"})q");
+    EXPECT_TRUE(contains(r.body, R"("rows":[[null,1e+308]])")) << r.body;
+}
+
 TEST(Http, TimeoutIsReported) {
     TestNode n([](NodeConfig& c) { c.limits.timeout = -1ms; });
     n.post(R"({"event":"a"})");
