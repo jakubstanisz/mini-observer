@@ -20,16 +20,13 @@ struct SearchRequest {
     std::int64_t earliest_ms = 0;         // inclusive
     std::int64_t latest_ms = INT64_MAX;   // exclusive
     std::size_t limit = 100;              // events returned when the query has no "head"
+    bool use_index = true;                // off: scan everything (tests and benchmarks)
 };
 
 struct SearchLimits {
     std::chrono::milliseconds timeout{30'000};
     std::size_t memory_bytes = 256u << 20;
     std::size_t max_rows = 10'000;
-};
-
-struct SearchOptions {
-    bool use_index = true;  // off: scan everything (tests and benchmarks)
 };
 
 struct QueryTimeout : std::runtime_error {
@@ -64,6 +61,7 @@ private:
     friend struct Reducer;
     Query query_;
     std::int64_t earliest_, latest_;
+    bool use_index_;
     ExprPtr predicate_;                     // filter and leading "where" commands
     const StatsCommand* stats_ = nullptr;   // aggregated by map
     std::size_t top_n_ = 0;                 // newest events to keep, 0 = all
@@ -96,8 +94,7 @@ private:
     std::vector<Hit> hits_;  // a heap with the oldest hit on top while top_n_ > 0
 };
 
-PartialResult run_map(const Plan& plan, const Snapshot& snapshot, const SearchLimits& limits,
-                      const SearchOptions& options = {});
+PartialResult run_map(const Plan& plan, const Snapshot& snapshot, const SearchLimits& limits);
 
 struct SearchResult {
     Table table;
@@ -109,6 +106,6 @@ struct SearchResult {
 SearchResult run_reduce(const Plan& plan, PartialResult&& partial, const SearchLimits& limits);
 
 // Both halves on one node.
-SearchResult search(const SearchRequest& r, const Snapshot& s, const SearchLimits& l, const SearchOptions& o = {});
+SearchResult search(const SearchRequest& r, const Snapshot& s, const SearchLimits& l);
 
 }  // namespace mobs

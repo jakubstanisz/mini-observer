@@ -25,7 +25,7 @@ struct Db {
         store->append({{t, std::move(host), "src", "st", std::move(raw), {}}});
     }
     SearchResult run(const std::string& q, bool index = true, std::int64_t from = 0, std::int64_t to = INT64_MAX) {
-        return search({q, from, to, 100}, store->snapshot(), {}, {index});
+        return search({q, from, to, 100, index}, store->snapshot(), {});
     }
     std::string text(const std::string& q) { return show(run(q)); }
     static std::string show(const SearchResult& r) {

@@ -94,6 +94,8 @@ SearchRequest parse_search_request(std::string_view body) {
             const auto t = parse_time(text, now);
             if (!t) throw BadRequest("'" + std::string(key) + "' must be Unix seconds, \"now\" or a time such as \"-15m\"");
             (key == "earliest" ? r.earliest_ms : r.latest_ms) = *t;
+        } else if (key == "use_index") {
+            if (v.get(r.use_index)) throw BadRequest("'use_index' must be true or false");
         } else if (key == "limit") {
             std::int64_t n;
             if (v.get(n) || n < 1 || n > 10'000) throw BadRequest("'limit' must be between 1 and 10000");

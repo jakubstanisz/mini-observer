@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 using namespace mobs;
 
 namespace {
@@ -36,9 +38,37 @@ TEST(Text, FieldPrecedence) {
     const Event e{0, "real", "s", "t", "host=fake a=1 a=2 b=raw", {{"b", "explicit"}}};
     EventView v;
     v.assign(e);
-    EventFields f(v);
+    EventFields f;
+    f.reset(v);
     EXPECT_EQ(f.get("host"), "real");
     EXPECT_EQ(f.get("a"), "1");
     EXPECT_EQ(f.get("b"), "explicit");
     EXPECT_FALSE(f.get("zzz"));
+}
+
+// The indexer lists all fields, queries look up single ones: both must see the same.
+TEST(Text, LookupAgreesWithFullExtraction) {
+    const char* samples[] = {
+        R"({"a":{"b":1,"c":{"d":"x"}},"a.b":2,"n":null,"arr":[{"a":1}],"a":{"e":true},"a":7,"":5,"x.":{"y":1.50}})",
+        R"({"a.c":{"d":1},"a":{"c.d":2,"":{"":3}}})",
+        R"(a=1 b="two words" a=3 c.d=4 e= "f=1" g="open h=2)",
+        "{not json a=1}",
+        "",
+    };
+    EventFields lookup;
+    for (const char* raw : samples) {
+        FieldList all;
+        extract_fields(raw, all);
+        EventView v;
+        v.raw = raw;
+        lookup.reset(v);
+        for (const auto& [name, unused] : all) {
+            const auto first = std::find_if(all.begin(), all.end(), [&, n = name](const auto& f) { return f.first == n; });
+            ASSERT_EQ(lookup.get(name), first->second) << raw << " field " << name;
+        }
+        for (const char* name : {"n", "arr", "a.c", "zz", "a.", "."}) {
+            const bool listed = std::any_of(all.begin(), all.end(), [&](const auto& f) { return f.first == name; });
+            EXPECT_EQ(lookup.get(name).has_value(), listed) << raw << " field " << name;
+        }
+    }
 }

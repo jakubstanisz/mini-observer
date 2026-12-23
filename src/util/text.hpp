@@ -1,6 +1,7 @@
 // Tokens and fields of an event: the one definition shared by indexing and searching.
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -39,19 +40,29 @@ void extract_fields(std::string_view raw, FieldList& out);
 // _time and _raw are computed, not indexed.
 constexpr bool is_virtual_field(std::string_view name) noexcept { return name == "_time" || name == "_raw"; }
 
-// Field access for one event. Precedence: _time/_raw, host/source/sourcetype, explicit
-// fields, extracted fields; the first value of a name wins. The raw text is parsed on
-// first need.
+// Field access for one event at a time. Precedence: _time/_raw, host/source/sourcetype,
+// explicit fields, extracted fields; the first value of a name wins.
+// Looks up single names in the raw text instead of building a FieldList: most queries need
+// one or two fields of an event.
 class EventFields {
 public:
-    explicit EventFields(const EventView& e) : e_(e) {}
+    EventFields();
+    ~EventFields();
+    EventFields(const EventFields&) = delete;
+    EventFields& operator=(const EventFields&) = delete;
+
+    // `e` must stay unchanged until the next reset().
+    void reset(const EventView& e);
+    // The result is valid until the next call of get() or reset().
     std::optional<std::string_view> get(std::string_view name);
 
 private:
-    const EventView& e_;
-    std::string time_;
-    bool extracted_ = false;
-    FieldList list_;
+    struct Json;
+    enum class Format { Unknown, Json, Text };
+    const EventView* e_ = nullptr;
+    Format format_ = Format::Unknown;
+    std::unique_ptr<Json> json_;
+    std::string scratch_;
 };
 
 // Index terms. A word term and a field term never collide.

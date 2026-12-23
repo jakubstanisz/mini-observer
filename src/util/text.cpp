@@ -62,7 +62,9 @@ constexpr bool is_separator(char c) {
            c == '[' || c == ']';
 }
 
-void extract_kv(std::string_view s, FieldList& out) {
+// Calls fn(key, value) for every pair until it returns false.
+template <class Fn>
+void for_each_kv(std::string_view s, Fn fn) {
     std::size_t i = 0;
     while (i < s.size()) {
         // A key starts at the beginning or after a separator, so "?a=1" in a URL is no field.
@@ -79,14 +81,14 @@ void extract_kv(std::string_view s, FieldList& out) {
                 if (i < s.size() && s[i] == '"') {
                     const std::size_t end = s.find('"', i + 1);
                     if (end != std::string_view::npos) {
-                        out.emplace_back(key, s.substr(i + 1, end - i - 1));
+                        if (!fn(key, s.substr(i + 1, end - i - 1))) return;
                         i = end + 1;
                         continue;
                     }
                 }
                 const std::size_t v = i;
                 while (i < s.size() && !is_separator(s[i])) ++i;
-                if (i > v) out.emplace_back(key, s.substr(v, i - v));
+                if (i > v && !fn(key, s.substr(v, i - v))) return;
                 continue;
             }
         }
@@ -98,29 +100,80 @@ void extract_kv(std::string_view s, FieldList& out) {
 
 void extract_fields(std::string_view raw, FieldList& out) {
     if (!raw.empty() && raw.front() == '{' && extract_json(raw, out)) return;
-    extract_kv(raw, out);
+    for_each_kv(raw, [&](std::string_view k, std::string_view v) {
+        out.emplace_back(k, v);
+        return true;
+    });
+}
+
+namespace {
+
+// The first leaf that flatten() would call `name`, or nullopt.
+std::optional<simdjson::dom::element> find_leaf(simdjson::dom::object obj, std::string_view name, int depth) {
+    for (const auto [key, v] : obj) {
+        if (!name.starts_with(key)) continue;
+        const auto rest = name.substr(key.size());
+        switch (v.type()) {
+            case simdjson::dom::element_type::OBJECT:
+                if (rest.starts_with('.') && depth < kMaxJsonDepth) {
+                    if (const auto r = find_leaf(v.get_object().value_unsafe(), rest.substr(1), depth + 1)) return r;
+                }
+                break;
+            case simdjson::dom::element_type::ARRAY:
+            case simdjson::dom::element_type::NULL_VALUE: break;
+            default:
+                if (rest.empty()) return v;
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+struct EventFields::Json {
+    simdjson::dom::parser parser;
+    simdjson::dom::object root;
+};
+
+EventFields::EventFields() : json_(std::make_unique<Json>()) {}
+EventFields::~EventFields() = default;
+
+void EventFields::reset(const EventView& e) {
+    e_ = &e;
+    format_ = Format::Unknown;
 }
 
 std::optional<std::string_view> EventFields::get(std::string_view name) {
-    if (name == "_raw") return e_.raw;
+    const EventView& e = *e_;
+    if (name == "_raw") return e.raw;
     if (name == "_time") {
-        if (time_.empty()) time_ = format_number(static_cast<double>(e_.time_ms) / 1000);
-        return time_;
+        scratch_ = format_number(static_cast<double>(e.time_ms) / 1000);
+        return scratch_;
     }
-    if (name == "host") return e_.host;
-    if (name == "source") return e_.source;
-    if (name == "sourcetype") return e_.sourcetype;
-    for (const auto& [k, v] : e_.fields) {
+    if (name == "host") return e.host;
+    if (name == "source") return e.source;
+    if (name == "sourcetype") return e.sourcetype;
+    for (const auto& [k, v] : e.fields) {
         if (k == name) return v;
     }
-    if (!extracted_) {
-        extract_fields(e_.raw, list_);
-        extracted_ = true;
+    if (format_ == Format::Unknown) {
+        const bool json = e.raw.starts_with('{') && !json_->parser.parse(e.raw.data(), e.raw.size()).get(json_->root);
+        format_ = json ? Format::Json : Format::Text;
     }
-    for (const auto& [k, v] : list_) {
-        if (k == name) return v;
+    std::optional<std::string_view> found;
+    if (format_ == Format::Json) {
+        const auto leaf = find_leaf(json_->root, name, 0);
+        if (!leaf) return std::nullopt;
+        if (leaf->is_string()) return leaf->get_string().value_unsafe();
+        scratch_ = simdjson::minify(*leaf);
+        return scratch_;
     }
-    return std::nullopt;
+    for_each_kv(e.raw, [&](std::string_view k, std::string_view v) {
+        if (k != name) return true;
+        found = v;
+        return false;
+    });
+    return found;
 }
 
 std::string word_term(std::string_view token) {

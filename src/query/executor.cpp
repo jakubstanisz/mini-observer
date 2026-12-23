@@ -29,7 +29,7 @@ void ScanStats::merge(const ScanStats& o) {
     events_matched += o.events_matched;
 }
 
-Plan::Plan(const SearchRequest& r) : query_(parse_query(r.query)), earliest_(r.earliest_ms), latest_(r.latest_ms) {
+Plan::Plan(const SearchRequest& r) : query_(parse_query(r.query)), earliest_(r.earliest_ms), latest_(r.latest_ms), use_index_(r.use_index) {
     predicate_ = std::move(query_.filter);
     auto& commands = query_.commands;
     while (next_command_ < commands.size()) {
@@ -132,8 +132,7 @@ void PartialResult::merge_encoded(std::string_view data, std::uint64_t node) {
 
 class MapRun {
 public:
-    MapRun(const Plan& p, const SearchLimits& l, const SearchOptions& o)
-        : plan_(p), options_(o), deadline_(Clock::now() + l.timeout), out_(p, l) {}
+    MapRun(const Plan& p, const SearchLimits& l) : plan_(p), deadline_(Clock::now() + l.timeout), out_(p, l) {}
 
     PartialResult run(const Snapshot& snapshot) {
         for (const auto& b : snapshot.buffers) scan_buffer(b);
@@ -183,7 +182,7 @@ private:
         }
         check_deadline();
         std::optional<std::vector<std::uint32_t>> wanted;
-        if (options_.use_index) wanted = candidates(*plan_.predicate_, s);
+        if (plan_.use_index_) wanted = candidates(*plan_.predicate_, s);
         if (wanted && wanted->empty()) {
             ++out_.stats.segments_skipped_by_index;
             return;
@@ -216,8 +215,8 @@ private:
     void consider(std::uint64_t gen, std::uint64_t ordinal) {
         if (view_.time_ms < plan_.earliest_ || view_.time_ms >= plan_.latest_) return;
         ++out_.stats.events_scanned;
-        EventFields fields(view_);
-        const auto get = [&](std::string_view name) { return fields.get(name); };
+        fields_.reset(view_);
+        const auto get = [&](std::string_view name) { return fields_.get(name); };
         if (!matches(*plan_.predicate_, view_.raw, get)) return;
         ++out_.stats.events_matched;
         if (plan_.stats_) out_.aggregator_.add(view_.time_ms, get);
@@ -225,14 +224,14 @@ private:
     }
 
     const Plan& plan_;
-    const SearchOptions options_;
     const Clock::time_point deadline_;
     PartialResult out_;
     EventView view_;
+    EventFields fields_;
 };
 
-PartialResult run_map(const Plan& plan, const Snapshot& s, const SearchLimits& l, const SearchOptions& o) {
-    return MapRun(plan, l, o).run(s);
+PartialResult run_map(const Plan& plan, const Snapshot& s, const SearchLimits& l) {
+    return MapRun(plan, l).run(s);
 }
 
 // Runs the remaining commands on either events or table rows.
@@ -242,6 +241,7 @@ struct Reducer {
     bool is_events;
     std::vector<Hit> hits;
     Table table;
+    mutable EventFields fields{};
 
     std::size_t size() const { return is_events ? hits.size() : table.rows.size(); }
 
@@ -251,8 +251,8 @@ struct Reducer {
         if (is_events) {
             EventView v;
             v.assign(hits[i].event);
-            EventFields f(v);
-            const auto get = [&](std::string_view name) { return f.get(name); };
+            fields.reset(v);
+            const auto get = [&](std::string_view name) { return fields.get(name); };
             return fn(std::string_view(v.raw), get);
         }
         std::string text;
@@ -343,7 +343,7 @@ struct Reducer {
         SearchResult out;
         const bool more = plan.implicit_limit_ && p.stats.events_matched > hits.size();
         for (std::size_t i = plan.next_command_; i < plan.query_.commands.size(); ++i) {
-            std::visit(*this, plan.query_.commands[i]);
+            std::visit([this](const auto& c) { (*this)(c); }, plan.query_.commands[i]);
         }
         out.events = is_events;
         out.truncated = more || size() > limits.max_rows;
@@ -364,7 +364,7 @@ struct Reducer {
     }
 
     static SearchResult reduce(const Plan& plan, PartialResult&& p, const SearchLimits& limits) {
-        Reducer r{plan, limits, plan.stats_ == nullptr, {}, {}};
+        Reducer r{plan, limits, plan.stats_ == nullptr, {}, {}, {}};
         if (plan.stats_) {
             r.table = p.aggregator_.finish(limits.max_rows);
         } else {
@@ -379,9 +379,9 @@ SearchResult run_reduce(const Plan& plan, PartialResult&& partial, const SearchL
     return Reducer::reduce(plan, std::move(partial), limits);
 }
 
-SearchResult search(const SearchRequest& r, const Snapshot& s, const SearchLimits& l, const SearchOptions& o) {
+SearchResult search(const SearchRequest& r, const Snapshot& s, const SearchLimits& l) {
     const Plan plan(r);
-    return run_reduce(plan, run_map(plan, s, l, o), l);
+    return run_reduce(plan, run_map(plan, s, l), l);
 }
 
 }  // namespace mobs
