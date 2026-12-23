@@ -1,0 +1,39 @@
+{
+ "rolling median/MAD": {
+  "precision": 0.1519756838905775,
+  "recall": 0.8181818181818182,
+  "f1": 0.2563372258615779,
+  "alarms": 658,
+  "windows": 55,
+  "threshold": 6.4486695200000845,
+  "variant": "window=300",
+  "tuning_f1": 0.2607805676855895
+ },
+ "fixed threshold": {
+  "precision": 0.35555555555555557,
+  "recall": 0.21818181818181817,
+  "f1": 0.2704225352112676,
+  "alarms": 45,
+  "windows": 55,
+  "threshold": 25.226535740923577,
+  "variant": "",
+  "tuning_f1": 0.4056338028169014
+ },
+ "isolation forest": {
+  "precision": 0.20435967302452315,
+  "recall": 0.6545454545454545,
+  "f1": 0.31147257310953447,
+  "alarms": 367,
+  "windows": 55,
+  "threshold": 0.7764160364824588,
+  "variant": "",
+  "tuning_f1": 0.2966034125338861
+ },
+ "server defaults": {
+  "precision": 0.12119471568064331,
+  "recall": 0.9454545454545454,
+  "f1": 0.2148486836308096,
+  "alarms": 1741,
+  "windows": 55
+ }
+}

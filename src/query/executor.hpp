@@ -34,6 +34,11 @@ struct QueryTimeout : std::runtime_error {
     QueryTimeout() : std::runtime_error("query exceeded its time limit") {}
 };
 
+// A command was applied to rows it cannot work on.
+struct BadPipeline : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 struct ScanStats {
     std::uint64_t segments = 0, segments_skipped_by_time = 0, segments_skipped_by_index = 0;
     std::uint64_t blocks = 0, blocks_read = 0;

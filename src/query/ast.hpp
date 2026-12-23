@@ -5,6 +5,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -53,7 +54,13 @@ struct SortCommand {
     std::vector<Key> keys;
 };
 struct HeadCommand { std::size_t n; };
-using Command = std::variant<WhereCommand, StatsCommand, SortCommand, HeadCommand>;
+// Adds the columns expected, score and anomaly (0 or 1) to each row of a table.
+struct AnomaliesCommand {
+    std::string field;  // empty: the last column
+    std::size_t window = 30;
+    double threshold = 4;
+};
+using Command = std::variant<WhereCommand, StatsCommand, SortCommand, HeadCommand, AnomaliesCommand>;
 
 struct Query {
     ExprPtr filter;  // never null

@@ -4,9 +4,13 @@
 #include <atomic>
 #include <cmath>
 #include <exception>
+#include <iterator>
+#include <map>
+#include <system_error>
 #include <thread>
 #include <tuple>
 
+#include "query/anomaly.hpp"
 #include "query/filter.hpp"
 #include "util/text.hpp"
 
@@ -359,6 +363,30 @@ struct Reducer {
             return false;
         });
         select(order);
+    }
+
+    // Rows are taken in their current order. Text columns name the series, so that
+    // "timechart count by host | anomalies" judges every host by its own history.
+    void operator()(const AnomaliesCommand& c) {
+        if (is_events) throw BadPipeline("anomalies needs a table, for example from timechart");
+        const auto column = c.field.empty() ? std::prev(table.columns.end())
+                                            : std::find(table.columns.begin(), table.columns.end(), c.field);
+        if (column == table.columns.end()) throw BadPipeline("anomalies: there is no column '" + c.field + "'");
+        const auto index = static_cast<std::size_t>(column - table.columns.begin());
+        std::map<std::string, RollingMad> detectors;
+        for (auto& row : table.rows) {
+            ByteWriter series;
+            for (std::size_t i = 0; i < row.size(); ++i) {
+                if (const auto* s = std::get_if<std::string>(&row[i]); s && i != index) series.str(*s);
+            }
+            const auto value = as_number(row[index]);
+            RollingMad::Score s;
+            if (value) s = detectors.try_emplace(series.take(), c.window).first->second.next(*value);
+            row.push_back(s.valid ? Value(s.expected) : Value());
+            row.push_back(s.valid ? Value(std::round(s.score * 100) / 100) : Value());
+            row.push_back(s.valid && std::fabs(s.score) > c.threshold ? 1.0 : 0.0);
+        }
+        for (const char* name : {"expected", "score", "anomaly"}) table.columns.emplace_back(name);
     }
 
     void operator()(const StatsCommand& c) {

@@ -205,8 +205,32 @@ private:
         if (accept_word("stats")) return stats(false);
         if (accept_word("timechart")) return stats(true);
         if (accept_word("sort")) return sort();
+        if (accept_word("anomalies")) return anomalies();
         if (accept_word("head")) return HeadCommand{integer("a number of rows")};
         fail(at(K::Word) ? "unknown command '" + peek().text + "'" : "expected a command");
+    }
+
+    AnomaliesCommand anomalies() {
+        AnomaliesCommand c;
+        while (at(K::Word)) {
+            const Token option = take();
+            if (!at(K::Op) || peek().text != "=") fail("expected '=' after '" + option.text + "'");
+            take();
+            const std::size_t pos = peek().pos;
+            if (option.text == "field") {
+                c.field = name("a column name");
+            } else if (option.text == "window") {
+                c.window = integer("a number of rows");
+                if (c.window < 4 || c.window > 10'000) throw ParseError(pos, "window must be between 4 and 10000");
+            } else if (option.text == "threshold") {
+                const auto n = parse_number(name("a number"));
+                if (!n || *n <= 0) throw ParseError(pos, "threshold must be a positive number");
+                c.threshold = *n;
+            } else {
+                throw ParseError(option.pos, "unknown option '" + option.text + "', use field, window or threshold");
+            }
+        }
+        return c;
     }
 
     std::size_t integer(const char* what) {

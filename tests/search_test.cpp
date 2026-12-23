@@ -279,6 +279,20 @@ TEST(Search, MergedPartialsEqualOneNode) {
     }
 }
 
+TEST(Search, AnomaliesPerSeries) {
+    Db db;
+    for (int minute = 0; minute < 40; ++minute) {
+        // Host a is steady at 5 per minute with one burst; host b always runs at 20.
+        for (int i = 0; i < (minute == 30 ? 20 : 5); ++i) db.add(minute * 60'000 + i, "x", "a");
+        for (int i = 0; i < 20; ++i) db.add(minute * 60'000 + i, "x", "b");
+    }
+    EXPECT_EQ(db.text("| timechart span=1m count by host | anomalies window=10 | where anomaly=1"), "1800,a,20,5,300,1\n");
+    EXPECT_THROW(db.text("| anomalies"), BadPipeline);
+    EXPECT_THROW(db.text("| stats count | anomalies field=nope"), BadPipeline);
+    EXPECT_THROW(db.text("| timechart count | anomalies window=2"), ParseError);
+    EXPECT_THROW(db.text("| timechart count | anomalies size=2"), ParseError);
+}
+
 // Threads finish in a different order every time; the answer must not show it.
 TEST(Search, ParallelSumsAreReproducible) {
     Db db;

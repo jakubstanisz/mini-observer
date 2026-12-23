@@ -28,6 +28,7 @@ extern "C" int LLVMFuzzerTestOneInput(const unsigned char* data, std::size_t siz
     } catch (const mobs::ParseError& e) {
         if (e.position > size) std::abort();
     } catch (const mobs::MemoryLimitExceeded&) {
+    } catch (const mobs::BadPipeline&) {
     } catch (const std::length_error&) {  // timechart with too many rows
     }
     return 0;

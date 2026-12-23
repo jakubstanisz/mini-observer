@@ -116,6 +116,8 @@ void guarded(httpd::Response& resp, Fn fn) {
         fn();
     } catch (const ParseError& e) {
         reply_error(resp, 400, "bad_query", e.what(), e.position);
+    } catch (const BadPipeline& e) {
+        reply_error(resp, 400, "bad_query", e.what());
     } catch (const BadRequest& e) {
         reply_error(resp, 400, "bad_request", e.what());
     } catch (const CorruptData& e) {

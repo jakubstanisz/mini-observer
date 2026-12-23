@@ -1,0 +1,1 @@
+| timechart span=30s count by host | anomalies field=count window=5 threshold=2 | where anomaly=1
