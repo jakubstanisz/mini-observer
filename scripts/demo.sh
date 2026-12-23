@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds MiniObserver, starts it with generated logs and runs a few queries.
-# The server keeps running until Ctrl+C (or stops at once with --once). Data goes to a
-# temporary directory.
+# The server keeps running, with new events arriving, until Ctrl+C (or stops at once with
+# --once). Data goes to a temporary directory.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -14,7 +14,8 @@ fi
 DATA=$(mktemp -d)
 "$BUILD/miniobserver" serve --token demo-token --data "$DATA" &
 SERVER=$!
-trap 'kill $SERVER 2>/dev/null || true; wait $SERVER 2>/dev/null || true; rm -rf "$DATA"' EXIT
+LIVE=
+trap 'kill $LIVE $SERVER 2>/dev/null || true; wait $SERVER 2>/dev/null || true; rm -rf "$DATA"' EXIT
 for _ in $(seq 50); do
     curl -fs localhost:8089/healthz >/dev/null 2>&1 && break
     kill -0 $SERVER 2>/dev/null || exit 1
@@ -47,5 +48,7 @@ search 'sourcetype=nginx status=503 | timechart span=2m count'
 search 'database timeout | head 2'
 
 [[ ${1:-} == --once ]] && exit 0
-echo; echo "Server is running on http://localhost:8089 (search) and :8088 (HEC). Ctrl+C stops it."
+"$BUILD/loadgen" --token demo-token --events 100 --hours 0.001 --follow 280 >/dev/null &
+LIVE=$!
+echo; echo "Open http://localhost:8089 (280 new events per second are arriving). Ctrl+C stops everything."
 wait $SERVER
