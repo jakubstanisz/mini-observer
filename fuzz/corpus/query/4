@@ -1,0 +1,1 @@
+error | where status!=200 AND ms<2 | head 5

@@ -1,0 +1,1 @@
+| timechart span=30s count avg(ms) p95(status) as p by host

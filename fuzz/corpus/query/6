@@ -1,0 +1,1 @@
+| sort _time -status | head 2 | stats count(a.b)

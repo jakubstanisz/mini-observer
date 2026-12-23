@@ -1,0 +1,1 @@
+(status>=500 OR NOT host=web*) "disk full"

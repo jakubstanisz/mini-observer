@@ -1,0 +1,1 @@
+| stats sum(status) as s max(ms) min(ms) by env | where s>10 | sort s, -env
