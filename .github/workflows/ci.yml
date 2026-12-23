@@ -31,6 +31,13 @@ jobs:
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --output-on-failure --parallel 4
 
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test web/test/*.test.js
+
   docker:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
