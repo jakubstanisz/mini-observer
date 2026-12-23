@@ -4,7 +4,9 @@
 
 A small log search engine in C++20. It collects logs from files or over HTTP, stores and indexes them, and answers queries in a subset of SPL, Splunk's query language.
 
-![Dashboard with server errors by host; unusual values are circled](docs/dashboard.jpg)
+![A query counts server errors by host, one request is found among a million events, and an alert starts firing](docs/demo.gif)
+
+<sub>The demo from [Try it](#try-it), with the waiting cut out.</sub>
 
 - **Collect:** a Splunk-compatible HTTP endpoint (HEC), and an [agent](#agent) that follows log files through rotation and restarts.
 - **Store:** a write-ahead log, then compressed segments with an inverted index. Acknowledged events survive `kill -9`.
@@ -68,6 +70,8 @@ Plain JavaScript modules, compiled into the binary. No framework, no build step,
 - **Dashboard:** saved queries refreshed every 5 seconds. Panels can be added and edited; they are kept in the browser.
 
 ![Search results with histogram and fields](docs/search.jpg)
+
+![Dashboard with server errors by host; unusual values are circled](docs/dashboard.jpg)
 
 "How it ran", for a search that finds one request among a million events:
 
