@@ -1,0 +1,17 @@
+# build trees
+build*/
+cmake-build-*/
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+# runtime data
+data/
+demo-data/
+*.log
+!docs/**/*.log
+# python
+__pycache__/
+.venv/
+# downloaded evaluation data
+eval/nab/
