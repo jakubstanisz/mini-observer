@@ -1,0 +1,24 @@
+diff --git a/src/connection.cpp b/src/connection.cpp
+index 4adebcc..8b8f369 100644
+--- a/src/connection.cpp
++++ b/src/connection.cpp
+@@ -31,13 +31,19 @@ struct StatusInfo {
+ constexpr StatusInfo kStatuses[] = {
+     {200, "OK", "OK\n"},
+     {400, "Bad Request", "Bad Request\n"},
++    {401, "Unauthorized", "Unauthorized\n"},
++    {403, "Forbidden", "Forbidden\n"},
+     {404, "Not Found", "Not Found\n"},
++    {405, "Method Not Allowed", "Method Not Allowed\n"},
+     {408, "Request Timeout", "Request Timeout\n"},
+     {413, "Payload Too Large", "Payload Too Large\n"},
+     {414, "URI Too Long", "URI Too Long\n"},
+     {431, "Request Header Fields Too Large", "Request Header Fields Too Large\n"},
+     {500, "Internal Server Error", "Internal Server Error\n"},
+     {501, "Not Implemented", "Not Implemented\n"},
++    {502, "Bad Gateway", "Bad Gateway\n"},
++    {503, "Service Unavailable", "Service Unavailable\n"},
++    {504, "Gateway Timeout", "Gateway Timeout\n"},
+     {505, "HTTP Version Not Supported", "HTTP Version Not Supported\n"},
+ };
+ 
