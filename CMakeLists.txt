@@ -51,7 +51,12 @@ find_library(ZSTD_LIBRARY zstd REQUIRED)
 
 # --- Core library -----------------------------------------------------------
 file(GLOB MOBS_SOURCES CONFIGURE_DEPENDS src/*/*.cpp)
+# The web page is compiled into the binary.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS web/index.html)
+file(READ web/index.html INDEX_HTML)
+configure_file(cmake/index_html.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/net/index_html.hpp @ONLY)
 add_library(mobs_core STATIC ${MOBS_SOURCES})
+target_include_directories(mobs_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_include_directories(mobs_core PUBLIC src)
 target_include_directories(mobs_core SYSTEM PRIVATE ${ZSTD_INCLUDE_DIR})
 target_link_libraries(mobs_core

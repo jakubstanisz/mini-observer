@@ -9,6 +9,7 @@ COPY cmake cmake
 COPY patches patches
 COPY src src
 COPY tools tools
+COPY web web
 RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMOBS_BUILD_TESTS=OFF \
  && cmake --build build --parallel --target miniobserver loadgen
 

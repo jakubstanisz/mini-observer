@@ -1,0 +1,8 @@
+// Generated from web/index.html.
+#pragma once
+
+#include <string_view>
+
+namespace mobs {
+inline constexpr std::string_view kIndexHtml = R"HTML(@INDEX_HTML@)HTML";
+}  // namespace mobs

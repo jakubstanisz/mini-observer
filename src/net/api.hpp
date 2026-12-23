@@ -25,7 +25,7 @@ struct SearchBackend {
 // POST /services/collector[/event[/1.0]], GET /services/collector/health
 HttpHandler ingest_handler(Store& store, std::string token);
 
-// POST /api/v1/search, GET /api/v1/stats, GET /healthz, and POST /internal/v1/map on nodes
+// GET / (web page), POST /api/v1/search, GET /api/v1/stats, GET /healthz, and POST /internal/v1/map on nodes
 HttpHandler search_handler(SearchBackend backend);
 
 SearchBackend local_backend(const Store& store, SearchLimits limits);

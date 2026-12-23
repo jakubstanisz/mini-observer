@@ -1,7 +1,7 @@
 # libFuzzer targets. The core is compiled again with coverage instrumentation, and with
 # checksum verification off so that inputs get past it.
 add_library(mobs_fuzz_core STATIC ${MOBS_SOURCES})
-target_include_directories(mobs_fuzz_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_include_directories(mobs_fuzz_core PUBLIC ${PROJECT_SOURCE_DIR}/src ${PROJECT_BINARY_DIR}/generated)
 target_include_directories(mobs_fuzz_core SYSTEM PRIVATE ${ZSTD_INCLUDE_DIR})
 target_compile_definitions(mobs_fuzz_core PUBLIC FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
 target_compile_options(mobs_fuzz_core PUBLIC -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -g)

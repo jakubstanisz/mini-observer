@@ -86,6 +86,13 @@ TEST(Http, OverflowIsStillValidJson) {
     EXPECT_TRUE(contains(r.body, R"("rows":[[null,1e+308]])")) << r.body;
 }
 
+TEST(Http, ServesTheWebPage) {
+    TestNode n;
+    const auto r = HttpClient("127.0.0.1", n.node->search_port()).request("GET", "/", "", 5s);
+    EXPECT_EQ(r.status, 200);
+    EXPECT_TRUE(r.body.starts_with("<!DOCTYPE html>"));
+}
+
 TEST(Http, TimeoutIsReported) {
     TestNode n([](NodeConfig& c) { c.limits.timeout = -1ms; });
     n.post(R"({"event":"a"})");
