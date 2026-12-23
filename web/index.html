@@ -3,263 +3,107 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <title>MiniObserver</title>
-<style>
-:root {
-  color-scheme: light dark;
-  --surface: #ffffff; --page: #f6f6f5; --ink: #191919; --ink2: #666666; --line: #e2e2e0;
-  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
-  --bad: #b3261e;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --surface: #191919; --page: #111111; --ink: #efefef; --ink2: #9c9c9c; --line: #333333;
-    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
-    --bad: #ff8a80;
-  }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
-main { max-width: 1100px; margin: 0 auto; padding: 24px 20px 60px; }
-h1 { font-size: 17px; margin: 0 0 14px; }
-form { display: flex; gap: 8px; flex-wrap: wrap; }
-input, select, button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 9px 11px; }
-#query { flex: 1 1 420px; font-family: ui-monospace, monospace; min-width: 0; }
-button { cursor: pointer; }
-#run { background: var(--ink); color: var(--page); border-color: var(--ink); padding-inline: 18px; }
-:focus-visible { outline: 2px solid var(--s1); outline-offset: 1px; }
-#examples { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 18px; }
-#examples button { font: 12px ui-monospace, monospace; color: var(--ink2); padding: 4px 8px; text-align: left; }
-#status { color: var(--ink2); min-height: 21px; margin-bottom: 10px; font-variant-numeric: tabular-nums; }
-#error { color: var(--bad); font-family: ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-#output.stale { opacity: .5; }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; }
-#chart { padding: 14px; position: relative; }
-#chart svg { display: block; width: 100%; }
-#chart text { fill: var(--ink2); font-size: 11px; font-variant-numeric: tabular-nums; }
-.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--ink2); font-size: 12px; margin-bottom: 8px; }
-.key { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 6px; }
-#tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; font-size: 12px; color: var(--ink2); white-space: nowrap; }
-#tip b { color: var(--ink); font-variant-numeric: tabular-nums; }
-.scroll { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; }
-th, td { text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
-th { color: var(--ink2); font-weight: 500; font-size: 12px; }
-tr:last-child td { border-bottom: 0; }
-td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-td.raw { font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 340px; }
-[hidden] { display: none !important; }
-</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232340c0'/%3E%3Cpath d='M3 5h10M3 8h6M3 11h8' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/js/main.js"></script>
 </head>
 <body>
-<main>
-  <h1>MiniObserver</h1>
-  <form id="form">
+<header class="top">
+  <a class="brand" href="#/search">MiniObserver</a>
+  <nav aria-label="Pages">
+    <a href="#/search" data-page="search">Search</a>
+    <a href="#/dashboard" data-page="dashboard">Dashboard</a>
+  </nav>
+  <p id="storage" class="storage"></p>
+  <label class="theme">Theme
+    <select id="theme">
+      <option value="">System</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  </label>
+</header>
+
+<main id="search" hidden>
+  <form id="form" class="ask">
+    <div class="editor">
+      <pre id="paint" aria-hidden="true"></pre>
+      <textarea id="query" rows="1" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Query"
+                role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest"
+                placeholder="Words, &quot;a phrase&quot; or field=value, then | stats, | timechart ..."></textarea>
+      <ul id="suggest" role="listbox" aria-label="Suggestions" hidden></ul>
+    </div>
     <select id="range" aria-label="Time range">
       <option value="-15m">Last 15 minutes</option>
       <option value="-1h">Last hour</option>
-      <option value="-2h" selected>Last 2 hours</option>
+      <option value="-6h">Last 6 hours</option>
       <option value="-1d">Last 24 hours</option>
+      <option value="-7d">Last 7 days</option>
       <option value="0">All time</option>
+      <option value="custom">Custom range</option>
     </select>
-    <input id="query" aria-label="Query" spellcheck="false" autocomplete="off" value="status&gt;=500 | timechart span=1m count by host">
-    <button id="run">Search</button>
+    <button class="primary">Search</button>
   </form>
-  <div id="examples"></div>
-  <div id="status" role="status"></div>
-  <div id="error" role="alert" hidden></div>
-  <div id="output">
-    <div id="chart" class="card" hidden></div>
-    <div id="table" class="card scroll" hidden></div>
+  <div id="custom" class="custom" hidden>
+    <label>From <input type="datetime-local" step="1" id="from"></label>
+    <label>To <input type="datetime-local" step="1" id="to"></label>
+    <button type="button" id="apply">Apply range</button>
   </div>
+  <p id="error" class="error" role="alert" hidden></p>
+  <div id="examples" class="examples"></div>
+
+  <div class="bar">
+    <div class="views" role="tablist" aria-label="Views">
+      <button type="button" role="tab" id="tab-results" aria-controls="results" data-view="results">Results</button>
+      <button type="button" role="tab" id="tab-engine" aria-controls="engine" data-view="engine">How it ran</button>
+    </div>
+    <p id="status" role="status"></p>
+  </div>
+  <section id="results" role="tabpanel" aria-labelledby="tab-results">
+    <div id="histogram" class="panel" hidden></div>
+    <div class="split">
+      <details id="fields" class="fields" open hidden>
+        <summary>Fields</summary>
+        <div id="field-list"></div>
+      </details>
+      <div id="output" class="output"></div>
+    </div>
+  </section>
+  <section id="engine" role="tabpanel" aria-labelledby="tab-engine" hidden></section>
 </main>
-<script>
-"use strict";
-const $ = id => document.getElementById(id);
-const SVG = "http://www.w3.org/2000/svg";
-const MAX_SERIES = 8;
-const EXAMPLES = [
-  "status>=500 | timechart span=1m count by host",
-  "level=ERROR | stats count by msg | sort -count",
-  "sourcetype=nginx | stats count p95(duration_ms) by path | sort -count",
-  "status>=500 | timechart span=1m count by host | anomalies | where anomaly=1",
-  "\"failed password\" root",
-];
 
-// Text from logs only ever enters the page through textContent.
-function el(tag, attrs = {}, ...children) {
-  const svg = ["svg", "path", "line", "text", "circle", "rect"].includes(tag);
-  const e = svg ? document.createElementNS(SVG, tag) : document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  e.append(...children);
-  return e;
-}
-const fmt = v => v === null ? "" : typeof v === "number" ? v.toLocaleString("en-US", {maximumFractionDigits: 2}) : v;
-const clock = t => new Date(t * 1000).toLocaleTimeString("en-GB");
-const stamp = t => new Date(t * 1000).toLocaleString("sv-SE");
+<main id="dashboard" hidden>
+  <div class="bar">
+    <h1>Dashboard</h1>
+    <p id="refreshed" role="status"></p>
+    <label>Show <select id="dash-range"></select></label>
+    <button type="button" id="pause" aria-pressed="false">Pause</button>
+    <button type="button" id="add-panel">Add panel</button>
+  </div>
+  <div id="numbers" class="numbers panel"></div>
+  <div id="panels" class="panels"></div>
+</main>
 
-function showTable(r) {
-  const numeric = r.columns.map((c, i) => c !== "_time" && r.rows.length > 0 && r.rows.every(row => row[i] === null || typeof row[i] === "number"));
-  const head = el("tr", {}, ...r.columns.map((c, i) => el("th", numeric[i] ? {class: "num"} : {}, c)));
-  const body = r.rows.slice(0, 1000).map(row => el("tr", {}, ...row.map((v, i) => {
-    const cls = numeric[i] ? "num" : r.columns[i] === "_raw" ? "raw" : "";
-    return el("td", cls ? {class: cls} : {}, r.columns[i] === "_time" && typeof v === "number" ? stamp(v) : fmt(v));
-  })));
-  $("table").replaceChildren(el("table", {}, el("thead", {}, head), el("tbody", {}, ...body)));
-  $("table").hidden = r.rows.length === 0;
-}
-
-// Round tick step so that about n ticks cover max.
-function tickStep(max, n) {
-  const raw = max / n, p = 10 ** Math.floor(Math.log10(raw));
-  return [1, 2, 5, 10].map(m => m * p).find(s => s >= raw);
-}
-
-// A series keeps its color when another query shows fewer or more of them.
-let slots = new Map();
-function assignColors(names) {
-  if (names.some(n => !slots.has(n)) && new Set([...slots.keys(), ...names]).size > MAX_SERIES) slots = new Map();
-  for (const n of names) if (!slots.has(n)) slots.set(n, slots.size + 1);
-}
-const color = n => `var(--s${slots.get(n)})`;
-
-function showChart(r) {
-  const box = $("chart");
-  box.hidden = true;
-  const ti = r.columns.indexOf("_time");
-  if (r.type !== "table" || ti < 0 || r.rows.length < 2) return;
-  // First numeric column after _time is plotted; a text column names the series.
-  const isNum = i => r.rows.some(row => typeof row[i] === "number") && !r.rows.some(row => typeof row[i] === "string");
-  const vi = r.columns.findIndex((_, i) => i !== ti && isNum(i));
-  const si = r.columns.findIndex((_, i) => i !== ti && i !== vi && r.rows.some(row => typeof row[i] === "string"));
-  if (vi < 0) return;
-  const all = new Map();
-  for (const row of r.rows) {
-    const name = si < 0 ? r.columns[vi] : String(row[si]);
-    if (!all.has(name)) all.set(name, new Map());
-    all.get(name).set(row[ti], row[vi]);
-  }
-  const names = [...all.keys()].sort().slice(0, MAX_SERIES);
-  assignColors(names);
-  const times = [...new Set(r.rows.map(row => row[ti]))].sort((a, b) => a - b);
-  if (times.length < 2) return;
-  const values = names.flatMap(n => [...all.get(n).values()]).filter(v => v !== null);
-  const top = Math.max(...values, 0), low = Math.min(...values, 0);
-  const step = tickStep((top - low) || 1, 4);
-  const y1 = Math.ceil(top / step) * step || step, y0 = Math.floor(low / step) * step;
-  box.hidden = false;
-  const W = Math.max(box.clientWidth - 28, 280), H = 260, L = 52, R = 10, T = 10, B = 24;
-  const x = t => L + (t - times[0]) / (times[times.length - 1] - times[0]) * (W - L - R);
-  const y = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
-  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, height: H, role: "img", tabindex: "0",
-                         "aria-label": `${r.columns[vi]} over time; the values are in the table below`});
-  for (let v = y0; v <= y1 + step / 2; v += step) {
-    svg.append(el("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--line)"}),
-               el("text", {x: L - 8, y: y(v) + 4, "text-anchor": "end"}, fmt(v)));
-  }
-  const labels = Math.max(2, Math.floor(W / 150));
-  for (let i = 0; i < labels; i++) {
-    const t = times[0] + i * (times[times.length - 1] - times[0]) / (labels - 1);
-    svg.append(el("text", {x: x(t), y: H - 6, "text-anchor": i === 0 ? "start" : i === labels - 1 ? "end" : "middle"}, clock(t)));
-  }
-  // Points further apart than the usual interval are not joined: the rows between them
-  // were filtered out. A point without neighbours is drawn as a dot.
-  const interval = Math.min(...times.slice(1).map((t, i) => t - times[i])) * 1.5;
-  names.forEach(n => {
-    let d = "", run = [];
-    const flush = () => {
-      if (run.length === 1) svg.append(el("circle", {cx: x(run[0][0]), cy: y(run[0][1]), r: 4, fill: color(n)}));
-      else d += run.map(([t, v], i) => `${i ? "L" : "M"}${x(t).toFixed(1)} ${y(v).toFixed(1)}`).join("");
-      run = [];
-    };
-    for (const t of times) {
-      const v = all.get(n).get(t);
-      if (v === null || v === undefined) continue;
-      if (run.length && t - run[run.length - 1][0] > interval) flush();
-      run.push([t, v]);
-    }
-    flush();
-    svg.append(el("path", {d, fill: "none", stroke: color(n), "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round"}));
-  });
-  const cross = el("line", {y1: T, y2: H - B, stroke: "var(--ink2)", visibility: "hidden"});
-  svg.append(cross);
-  const tip = el("div", {id: "tip", hidden: ""});
-  let at = times.length - 1;
-  const point = i => {
-    at = Math.max(0, Math.min(times.length - 1, i));
-    const t = times[at], px = x(t);
-    cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
-    tip.replaceChildren(el("div", {}, stamp(t)), ...names.map(n => {
-      const v = all.get(n).get(t);
-      return el("div", {}, el("span", {class: "key", style: `background:${color(n)}`}), el("b", {}, v === null || v === undefined ? "–" : fmt(v)), " " + n);
-    }));
-    tip.hidden = false;
-    const plot = svg.getBoundingClientRect(), frame = box.getBoundingClientRect();
-    const left = plot.left - frame.left + px * plot.width / W;
-    tip.style.top = `${plot.top - frame.top + 8}px`;
-    tip.style.left = left + 12 + tip.offsetWidth > box.clientWidth ? `${left - 12 - tip.offsetWidth}px` : `${left + 12}px`;
-  };
-  const leave = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
-  svg.addEventListener("pointermove", e => {
-    const plot = svg.getBoundingClientRect(), px = (e.clientX - plot.left) / plot.width * W;
-    let best = 0;
-    times.forEach((t, i) => { if (Math.abs(x(t) - px) < Math.abs(x(times[best]) - px)) best = i; });
-    point(best);
-  });
-  svg.addEventListener("pointerleave", leave);
-  svg.addEventListener("focus", () => point(at));
-  svg.addEventListener("blur", leave);
-  svg.addEventListener("keydown", e => {
-    if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); point(at + (e.key === "ArrowLeft" ? -1 : 1)); }
-  });
-  const legend = el("div", {class: "legend"}, ...(names.length < 2 ? [el("span", {}, names[0])] : names.map(n =>
-    el("span", {}, el("span", {class: "key", style: `background:${color(n)}`}), n))));
-  if (all.size > names.length) legend.append(el("span", {}, `${all.size - names.length} more series only in the table`));
-  box.replaceChildren(legend, svg, tip);
-}
-
-let last = null, serial = 0;
-async function run() {
-  const mine = ++serial, query = $("query").value, range = $("range").value;
-  $("output").classList.add("stale");
-  try {
-    const res = await fetch("/api/v1/search", {method: "POST", body: JSON.stringify({query, earliest: range === "0" ? 0 : range})});
-    const r = await res.json();
-    if (mine !== serial) return;  // a newer search is running
-    if (r.error) {
-      const p = r.error.position;
-      const before = p === undefined ? "" : new TextDecoder().decode(new TextEncoder().encode(query).slice(0, p));
-      $("error").textContent = p === undefined ? r.error.message : `${query}\n${" ".repeat(before.length)}^ ${r.error.message}`;
-      $("error").hidden = false;
-      $("status").textContent = "";
-      $("chart").hidden = $("table").hidden = true;
-      return;
-    }
-    last = r;
-    const s = r.stats;
-    $("error").hidden = r.warnings.length === 0;
-    $("error").textContent = r.warnings.length ? "Partial result: " + r.warnings.join("; ") : "";
-    $("status").textContent = `${fmt(r.rows.length)}${r.truncated ? " (truncated)" : ""} rows · ${fmt(s.events_matched)} events matched of ` +
-      `${fmt(s.events_scanned)} scanned · ${fmt(s.blocks_read)}/${fmt(s.blocks)} blocks read · ${fmt(s.elapsed_ms)} ms`;
-    showTable(r);
-    showChart(r);
-  } catch (e) {
-    if (mine !== serial) return;
-    $("error").textContent = "The server did not answer: " + e.message;
-    $("error").hidden = false;
-  } finally {
-    if (mine === serial) $("output").classList.remove("stale");
-  }
-}
-$("form").addEventListener("submit", e => { e.preventDefault(); run(); });
-$("range").addEventListener("change", run);
-for (const q of EXAMPLES) {
-  const b = el("button", {type: "button"}, q);
-  b.addEventListener("click", () => { $("query").value = q; run(); });
-  $("examples").append(b);
-}
-addEventListener("resize", () => { if (last) showChart(last); });
-run();
-</script>
+<dialog id="panel-dialog" aria-labelledby="panel-heading">
+  <form method="dialog">
+    <h2 id="panel-heading">Edit panel</h2>
+    <label>Title <input id="panel-title" required maxlength="80"></label>
+    <label>Query <textarea id="panel-query" rows="3" spellcheck="false" required></textarea></label>
+    <p class="hint">Write $span where the time step belongs. It follows the range of the dashboard.
+      One value is shown as a number, a timechart as lines, groups as bars.</p>
+    <label class="check"><input type="checkbox" id="panel-wide"> Full width</label>
+    <p id="panel-error" class="error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" id="panel-remove">Remove panel</button>
+      <button type="button" id="panel-defaults">Restore default panels</button>
+      <span></span>
+      <button type="button" id="panel-cancel">Cancel</button>
+      <button type="button" class="primary" id="panel-save">Save panel</button>
+    </div>
+  </form>
+</dialog>
+<noscript>This page needs JavaScript. The API at /api/v1/search works without it.</noscript>
 </body>
 </html>

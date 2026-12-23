@@ -88,9 +88,15 @@ TEST(Http, OverflowIsStillValidJson) {
 
 TEST(Http, ServesTheWebPage) {
     TestNode n;
-    const auto r = HttpClient("127.0.0.1", n.node->search_port()).request("GET", "/", "", 5s);
+    HttpClient c("127.0.0.1", n.node->search_port());
+    auto r = c.request("GET", "/", "", 5s);
     EXPECT_EQ(r.status, 200);
     EXPECT_TRUE(r.body.starts_with("<!DOCTYPE html>"));
+    r = c.request("GET", "/js/main.js", "", 5s);
+    EXPECT_EQ(r.status, 200);
+    EXPECT_TRUE(contains(r.body, "import"));
+    EXPECT_EQ(c.request("GET", "/js/none.js", "", 5s).status, 404);
+    EXPECT_EQ(c.request("POST", "/style.css", "", 5s).status, 405);
 }
 
 TEST(Http, TimeoutIsReported) {
