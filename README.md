@@ -121,8 +121,4 @@ The benchmark also found a bug: with several threads `avg` changed in its 15th d
 - Long queries can occupy all search workers. Small segments are never compacted.
 - Power loss was not tested, only process crashes.
 
-## AI-assisted
-
-This project was built with an AI agent (Claude Code). I set the goal, the scope and the constraints, and it builds on my HTTP server; the agent designed the details and wrote the code, tests and documentation. Correctness rests on the checks above, not on the agent's word.
-
 [MIT](LICENSE)
