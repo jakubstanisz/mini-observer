@@ -58,10 +58,11 @@ target_link_libraries(mobs_core
         PUBLIC httpd_core Threads::Threads
         PRIVATE simdjson::simdjson ${ZSTD_LIBRARY} mobs_flags)
 
-if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
-    add_executable(miniobserver src/main.cpp)
-    target_link_libraries(miniobserver PRIVATE mobs_core mobs_flags)
-endif()
+add_executable(miniobserver src/main.cpp)
+target_link_libraries(miniobserver PRIVATE mobs_core mobs_flags)
+
+add_executable(loadgen tools/loadgen.cpp)
+target_link_libraries(loadgen PRIVATE mobs_core mobs_flags)
 
 if(MOBS_BUILD_TESTS)
     enable_testing()
