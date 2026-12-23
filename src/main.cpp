@@ -1,11 +1,16 @@
 #include <signal.h>
+#include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <sstream>
+#include <stop_token>
 #include <string>
+#include <thread>
 
+#include "agent/agent.hpp"
 #include "net/cluster.hpp"
 #include "net/node.hpp"
 #include "util/number.hpp"
@@ -15,6 +20,7 @@ namespace {
 constexpr const char* kUsage = R"(usage: miniobserver serve --token TOKEN [options]
        miniobserver coordinate --nodes HOST:PORT,... [--bind ADDR] [--search-port N]
                                [--search-workers N] [--query-timeout-ms N]
+       miniobserver agent --token TOKEN --files PATH,... [options]
 
 serve options:
 
@@ -32,6 +38,15 @@ serve options:
   --max-disk-mb N       delete oldest segments above this    (default: keep)
   --search-threads N    threads per query                    (default 4)
   --query-timeout-ms N                                       (default 30000)
+
+agent options (sends log files to a server and follows them):
+
+  --token TOKEN         HEC token of the server (or MINIOBSERVER_TOKEN)
+  --files PATH,...      files to follow; quote patterns such as '/var/log/nginx/*.log'
+  --server HOST:PORT    where to send                        (default 127.0.0.1:8088)
+  --state FILE          remembers what was sent              (default ./agent.state)
+  --host NAME           "host" of the events                 (default: this machine)
+  --sourcetype NAME                                          (default log)
 )";
 
 struct UsageError : std::runtime_error {
@@ -85,11 +100,24 @@ void wait_for_signal(const sigset_t& set) {
     std::printf("miniobserver: stopping\n");
 }
 
+std::string token(Options& opt) {
+    const char* env = std::getenv("MINIOBSERVER_TOKEN");
+    std::string t = opt.text("--token", env ? env : "");
+    if (t.empty()) throw UsageError("--token is required");
+    return t;
+}
+
+std::vector<mobs::NodeAddress> addresses(Options& opt, const std::string& name, const std::string& fallback) {
+    try {
+        return mobs::parse_nodes(opt.text(name, fallback));
+    } catch (const std::invalid_argument& e) {
+        throw UsageError(name + ": " + e.what());
+    }
+}
+
 int serve(Options opt, const sigset_t& signals) {
     mobs::NodeConfig c;
-    const char* env = std::getenv("MINIOBSERVER_TOKEN");
-    c.token = opt.text("--token", env ? env : "");
-    if (c.token.empty()) throw UsageError("--token is required");
+    c.token = token(opt);
     c.store.dir = opt.text("--data", "data");
     c.bind = opt.text("--bind", c.bind);
     c.ingest_port = static_cast<std::uint16_t>(opt.number("--ingest-port", 8088, 0, 65535));
@@ -117,12 +145,7 @@ int serve(Options opt, const sigset_t& signals) {
 
 // Answers searches by asking other nodes; stores nothing itself.
 int coordinate(Options opt, const sigset_t& signals) {
-    std::vector<mobs::NodeAddress> nodes;
-    try {
-        nodes = mobs::parse_nodes(opt.text("--nodes", ""));
-    } catch (const std::invalid_argument& e) {
-        throw UsageError(std::string("--nodes: ") + e.what());
-    }
+    auto nodes = addresses(opt, "--nodes", "");
     mobs::SearchLimits limits;
     limits.timeout = std::chrono::milliseconds(opt.number("--query-timeout-ms", 30'000, 1, 3'600'000));
     httpd::ServerConfig c;
@@ -138,6 +161,37 @@ int coordinate(Options opt, const sigset_t& signals) {
     std::printf("miniobserver: search http://%s:%u/api/v1/search\n", bind.c_str(), server.port());
     std::fflush(stdout);
     wait_for_signal(signals);
+    return 0;
+}
+
+int agent(Options opt, const sigset_t& signals) {
+    mobs::AgentConfig c;
+    c.token = token(opt);
+    std::stringstream files(opt.text("--files", ""));
+    for (std::string f; std::getline(files, f, ',');) {
+        if (!f.empty()) c.patterns.push_back(f);
+    }
+    if (c.patterns.empty()) throw UsageError("--files is required");
+    const auto server = addresses(opt, "--server", "127.0.0.1:8088");
+    if (server.size() != 1) throw UsageError("--server takes one address");
+    c.server_host = server[0].host;
+    c.server_port = server[0].port;
+    c.state = opt.text("--state", c.state.string());
+    char name[256] = "";
+    ::gethostname(name, sizeof name - 1);
+    c.host = opt.text("--host", name);
+    c.sourcetype = opt.text("--sourcetype", c.sourcetype);
+    opt.finish();
+
+    mobs::Agent a(c);
+    std::stop_source stop;
+    // Detached: if the agent fails, nobody will send the signal this thread waits for.
+    std::thread([stop, signals]() mutable {
+        wait_for_signal(signals);
+        stop.request_stop();
+    }).detach();
+    a.run(stop.get_token());
+    std::printf("miniobserver: %llu events sent\n", static_cast<unsigned long long>(a.sent()));
     return 0;
 }
 
@@ -158,6 +212,7 @@ int main(int argc, char** argv) {
         }
         if (command == "serve") return serve(Options(argc, argv), signals);
         if (command == "coordinate") return coordinate(Options(argc, argv), signals);
+        if (command == "agent") return agent(Options(argc, argv), signals);
         throw UsageError(command.empty() ? "missing command" : "unknown command " + command);
     } catch (const UsageError& e) {
         std::fprintf(stderr, "miniobserver: %s\n\n%s", e.what(), kUsage);
