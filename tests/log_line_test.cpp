@@ -32,6 +32,7 @@ TEST_F(LogLine, TimestampForms) {
     EXPECT_EQ(at("2026-07-01 09:00:00,007 INFO start"), t + 7);
     EXPECT_EQ(at("2026/07/01 09:00:00 [error] 31#31: start"), t);
     EXPECT_EQ(at("10.0.0.7 - - [01/Jul/2026:11:00:00 +0200] \"GET / HTTP/1.1\" 200 5"), t);
+    EXPECT_EQ(at("127.0.0.1 - - [01/Jul/2026 09:00:00] \"GET / HTTP/1.1\" 200 -"), t);
     EXPECT_EQ(at("Jul  1 09:00:00 web-1 sshd[7]: start"), t);
     EXPECT_EQ(at(R"({"level":"info","ts":"2026-07-01T09:00:00Z"})"), t);
 }

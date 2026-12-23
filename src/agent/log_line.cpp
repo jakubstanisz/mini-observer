@@ -115,7 +115,7 @@ std::optional<std::int64_t> read_web(Reader r) {
     const int month = r.month();
     r.expect('/');
     const int year = r.digits(4);
-    r.expect(':');
+    if (!r.take(' ')) r.expect(':');  // Python's http.server writes a space
     const Clock c = read_clock(r);
     return r.ok ? to_ms(year, month, day, c, read_zone(r)) : std::nullopt;
 }
