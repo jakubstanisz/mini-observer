@@ -15,7 +15,7 @@ DATA=$(mktemp -d)
 "$BUILD/miniobserver" serve --token demo-token --data "$DATA" &
 SERVER=$!
 LIVE=
-trap 'kill $LIVE $SERVER 2>/dev/null || true; wait $SERVER 2>/dev/null || true; rm -rf "$DATA"' EXIT
+trap 'kill $LIVE $SERVER 2>/dev/null || true; wait $LIVE $SERVER 2>/dev/null || true; rm -rf "$DATA"' EXIT
 for _ in $(seq 50); do
     curl -fs localhost:8089/healthz >/dev/null 2>&1 && break
     kill -0 $SERVER 2>/dev/null || exit 1
@@ -50,5 +50,19 @@ search 'database timeout | head 2'
 [[ ${1:-} == --once ]] && exit 0
 "$BUILD/loadgen" --token demo-token --events 100 --hours 0.001 --follow 280 >/dev/null &
 LIVE=$!
-echo; echo "Open http://localhost:8089 (280 new events per second are arriving). Ctrl+C stops everything."
+
+echo; echo "== Following a log file with the agent, and adding two alerts"
+while sleep 1; do
+    echo "127.0.0.1 - - [$(date '+%d/%b/%Y:%H:%M:%S %z')] \"GET /page/$((RANDOM % 20)) HTTP/1.1\" 200 $((RANDOM % 9000)) \"-\" \"demo\""
+done >"$DATA/access.log" &
+LIVE="$LIVE $!"
+"$BUILD/miniobserver" agent --token demo-token --files "$DATA/access.log" --sourcetype access --host website --state "$DATA/agent.state" &
+LIVE="$LIVE $!"
+sleep 3
+alert() { curl -fs localhost:8089/api/v1/alerts -H 'Content-Type: application/json' -d "$1" >/dev/null; }
+alert '{"name": "Server errors on one host", "query": "status>=500 | stats count by host", "window_s": 60, "every_s": 10, "threshold": 100}'
+alert '{"name": "Website log is silent", "query": "sourcetype=access | stats count", "window_s": 60, "every_s": 10, "condition": "below", "threshold": 1}'
+
+echo; echo "Send your own logs: $BUILD/miniobserver agent --token demo-token --files '/path/to/*.log'"
+echo "Open http://localhost:8089 (280 new events per second are arriving). Ctrl+C stops everything."
 wait $SERVER
