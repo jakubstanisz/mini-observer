@@ -36,8 +36,12 @@ using FieldList = std::vector<std::pair<std::string, std::string>>;
 // arrays skipped) or key=value pairs of plain text. May contain a name more than once.
 void extract_fields(std::string_view raw, FieldList& out);
 
-// Field access for one event. Precedence: host/source/sourcetype, explicit fields,
-// extracted fields; the first value of a name wins. The raw text is parsed on first need.
+// _time and _raw are computed, not indexed.
+constexpr bool is_virtual_field(std::string_view name) noexcept { return name == "_time" || name == "_raw"; }
+
+// Field access for one event. Precedence: _time/_raw, host/source/sourcetype, explicit
+// fields, extracted fields; the first value of a name wins. The raw text is parsed on
+// first need.
 class EventFields {
 public:
     explicit EventFields(const EventView& e) : e_(e) {}
@@ -45,6 +49,7 @@ public:
 
 private:
     const EventView& e_;
+    std::string time_;
     bool extracted_ = false;
     FieldList list_;
 };

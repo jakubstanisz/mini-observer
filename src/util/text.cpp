@@ -2,6 +2,8 @@
 
 #include <simdjson.h>
 
+#include "util/number.hpp"
+
 
 
 namespace mobs {
@@ -100,6 +102,11 @@ void extract_fields(std::string_view raw, FieldList& out) {
 }
 
 std::optional<std::string_view> EventFields::get(std::string_view name) {
+    if (name == "_raw") return e_.raw;
+    if (name == "_time") {
+        if (time_.empty()) time_ = format_number(static_cast<double>(e_.time_ms) / 1000);
+        return time_;
+    }
     if (name == "host") return e_.host;
     if (name == "source") return e_.source;
     if (name == "sourcetype") return e_.sourcetype;
