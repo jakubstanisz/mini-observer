@@ -2,13 +2,15 @@
 
 #include <simdjson.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 
 #include "net/cluster.hpp"
 #include "net/hec.hpp"
-#include "net/index_html.hpp"
+#include "net/web_assets.hpp"
 #include "util/json.hpp"
 
 namespace mobs {
@@ -235,10 +237,6 @@ HttpHandler search_handler(SearchBackend backend) {
     return [backend = std::move(backend)](const httpd::Request& req, httpd::Response& resp) {
         if (req.path == "/api/v1/search") {
             if (require_method(req, resp, "POST")) handle_search(backend, req, resp);
-        } else if (req.path == "/") {
-            if (!require_method(req, resp, "GET")) return;
-            resp.content_type = "text/html; charset=utf-8";
-            resp.set_body_view(kIndexHtml);
         } else if (req.path == "/api/v1/stats") {
             if (require_method(req, resp, "GET")) reply(resp, 200, backend.stats_json());
         } else if (req.path == kMapPath && backend.map) {
@@ -249,6 +247,12 @@ HttpHandler search_handler(SearchBackend backend) {
             });
         } else if (req.path == "/healthz") {
             if (require_method(req, resp, "GET")) reply(resp, 200, R"({"status":"ok"})");
+        } else if (const auto* asset = std::find_if(std::begin(kWebAssets), std::end(kWebAssets),
+                                                    [&](const WebAsset& a) { return a.path == req.path; });
+                   asset != std::end(kWebAssets)) {
+            if (!require_method(req, resp, "GET")) return;
+            resp.content_type = asset->content_type;
+            resp.set_body_view(asset->body);
         } else {
             reply_error(resp, 404, "not_found", "no such endpoint");
         }

@@ -1,0 +1,12 @@
+// Generated from the files in web/.
+#pragma once
+
+#include <string_view>
+
+namespace mobs {
+struct WebAsset {
+    std::string_view path, content_type, body;
+};
+inline constexpr WebAsset kWebAssets[] = {
+@WEB_ASSETS@};
+}  // namespace mobs
