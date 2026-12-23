@@ -27,19 +27,19 @@ struct Config {
     int batch = 100;
     unsigned seed = 1;
     double hours = 1;  // events are spread over this long before now
+    int follow = 0;    // afterwards send this many events per second until stopped
 };
 
 // Three sources: nginx access logs (JSON), application logs (key=value), sshd (plain text).
-// In the last tenth of the time range web-3 has an incident: errors and slow answers.
 class Generator {
 public:
-    Generator(unsigned seed, double start, double seconds) : rng_(seed), start_(start), seconds_(seconds) {}
+    explicit Generator(unsigned seed) : rng_(seed) {}
 
-    void event(std::string& out, double position) {
+    // web-<troubled> answers slowly and with errors; 0: all hosts are fine.
+    void event(std::string& out, double time, int troubled) {
         char buf[768];
         const int host = roll(5) + 1;
-        const bool incident = position > 0.9 && host == 3;
-        const double time = start_ + position * seconds_;
+        const bool incident = host == troubled;
         const int kind = roll(10);
         if (kind < 6) {
             static constexpr const char* kPaths[] = {"/", "/login", "/api/v1/orders", "/api/v1/users", "/static/app.js", "/health"};
@@ -77,8 +77,27 @@ private:
     int roll(int n) { return static_cast<int>(rng_() % static_cast<unsigned>(n)); }
     std::mt19937 rng_;
     std::normal_distribution<double> normal_;
-    double start_, seconds_;
 };
+
+// Live traffic for the web page. Once in four minutes one host has a bad minute.
+void follow(const Config& cfg, const mobs::HttpClient::Headers& headers) {
+    Generator g(cfg.seed + 1'000'000);
+    std::vector<mobs::HttpClient> clients;
+    for (const auto& [host, port] : cfg.targets) clients.emplace_back(host, port);
+    constexpr int kTicksPerSecond = 5;
+    auto tick = Clock::now();
+    for (std::size_t n = 0;; ++n) {
+        const double now = static_cast<double>(mobs::now_ms()) / 1000;
+        const auto second = static_cast<std::int64_t>(now);
+        const int troubled = second % 240 >= 180 ? static_cast<int>(second / 240 % 5) + 1 : 0;
+        std::string body;
+        const int count = std::max(1, cfg.follow / kTicksPerSecond);
+        for (int i = 0; i < count; ++i) g.event(body, now, troubled);
+        const auto r = clients[n % clients.size()].request("POST", "/services/collector/event", body, std::chrono::seconds(30), headers);
+        if (r.status != 200 && r.status != 503) throw mobs::HttpError("HTTP " + std::to_string(r.status) + ": " + r.body);
+        std::this_thread::sleep_until(tick += std::chrono::milliseconds(1000 / kTicksPerSecond));
+    }
+}
 
 int run(const Config& cfg) {
     const std::uint64_t batches = (cfg.events + static_cast<std::uint64_t>(cfg.batch) - 1) / static_cast<std::uint64_t>(cfg.batch);
@@ -89,9 +108,11 @@ int run(const Config& cfg) {
     std::vector<std::string> bodies(batches);
     std::uint64_t bytes = 0, made = 0;
     for (std::uint64_t b = 0; b < batches; ++b) {
-        Generator g(cfg.seed + static_cast<unsigned>(b), start, seconds);
+        Generator g(cfg.seed + static_cast<unsigned>(b));
         for (int i = 0; i < cfg.batch && made < cfg.events; ++i, ++made) {
-            g.event(bodies[b], static_cast<double>(made) / static_cast<double>(cfg.events));
+            // In the last tenth of the time range web-3 has an incident.
+            const double position = static_cast<double>(made) / static_cast<double>(cfg.events);
+            g.event(bodies[b], start + position * seconds, position > 0.9 ? 3 : 0);
         }
         bytes += bodies[b].size();
     }
@@ -141,6 +162,10 @@ int run(const Config& cfg) {
                 static_cast<unsigned long long>(made), static_cast<unsigned long long>(bytes), elapsed,
                 static_cast<double>(made) / elapsed, static_cast<double>(bytes) / elapsed / 1e6, pct(0.5), pct(0.99),
                 static_cast<unsigned long long>(busy.load()));
+    if (cfg.follow > 0) {
+        std::fflush(stdout);
+        follow(cfg, headers);
+    }
     return 0;
 }
 
@@ -165,12 +190,18 @@ int main(int argc, char** argv) {
         else if (v && a == "--batch") c.batch = std::clamp(std::atoi(v), 1, 2000);
         else if (v && a == "--seed") c.seed = static_cast<unsigned>(std::atoi(v));
         else if (v && a == "--hours") c.hours = std::atof(v);
+        else if (v && a == "--follow") c.follow = std::atoi(v);
         else {
             std::fprintf(stderr, "usage: loadgen [--target HOST:PORT]... [--token T] [--events N] [--connections N]\n"
-                                 "               [--batch N] [--seed N] [--hours H]\n");
+                                 "               [--batch N] [--seed N] [--hours H] [--follow EVENTS_PER_SECOND]\n");
             return 2;
         }
     }
     if (c.targets.empty()) c.targets.emplace_back("127.0.0.1", 8088);
-    return run(c);
+    try {
+        return run(c);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "loadgen: %s\n", e.what());
+        return 1;
+    }
 }
