@@ -85,30 +85,52 @@ std::size_t HttpClient::read_some(std::string& into, Clock::time_point deadline)
     }
 }
 
+std::size_t HttpClient::exchange(std::string_view method, std::string_view path, std::string_view body,
+                                 Clock::time_point deadline, const Headers& headers, std::string& in) {
+    if (!fd_) connect(deadline);
+
+    std::string out;
+    out.append(method).append(" ").append(path).append(" HTTP/1.1\r\nHost: ").append(host_);
+    out += "\r\nContent-Length: " + std::to_string(body.size());
+    for (const auto& [k, v] : headers) out.append("\r\n").append(k).append(": ").append(v);
+    out.append("\r\n\r\n").append(body);
+    for (std::string_view left = out; !left.empty();) {
+        const ssize_t n = ::send(fd_.get(), left.data(), left.size(), kSendFlags);
+        if (n >= 0) left.remove_prefix(static_cast<std::size_t>(n));
+        else if (errno == EAGAIN || errno == EWOULDBLOCK) wait(POLLOUT, deadline);
+        else if (errno != EINTR) fail("send");
+    }
+
+    std::size_t head_end;
+    while ((head_end = in.find("\r\n\r\n")) == std::string::npos) {
+        if (in.size() > kMaxHead) throw HttpError("response headers are too long");
+        read_some(in, deadline);
+    }
+    return head_end;
+}
+
+int HttpClient::request_status(std::string_view method, std::string_view path, std::string_view body,
+                               std::chrono::milliseconds timeout, const Headers& headers) {
+    try {
+        std::string in;
+        exchange(method, path, body, Clock::now() + timeout, headers, in);
+        const auto code = in.starts_with("HTTP/1.1 ") || in.starts_with("HTTP/1.0 ")
+                              ? parse_number(std::string_view(in).substr(9, 3)) : std::nullopt;
+        if (!code) throw HttpError("not an HTTP response");
+        fd_ = {};
+        return static_cast<int>(*code);
+    } catch (...) {
+        fd_ = {};
+        throw;
+    }
+}
+
 HttpResponse HttpClient::request(std::string_view method, std::string_view path, std::string_view body,
                                  std::chrono::milliseconds timeout, const Headers& headers) {
     const auto deadline = Clock::now() + timeout;
     try {
-        if (!fd_) connect(deadline);
-
-        std::string out;
-        out.append(method).append(" ").append(path).append(" HTTP/1.1\r\nHost: ").append(host_);
-        out += "\r\nContent-Length: " + std::to_string(body.size());
-        for (const auto& [k, v] : headers) out.append("\r\n").append(k).append(": ").append(v);
-        out.append("\r\n\r\n").append(body);
-        for (std::string_view left = out; !left.empty();) {
-            const ssize_t n = ::send(fd_.get(), left.data(), left.size(), kSendFlags);
-            if (n >= 0) left.remove_prefix(static_cast<std::size_t>(n));
-            else if (errno == EAGAIN || errno == EWOULDBLOCK) wait(POLLOUT, deadline);
-            else if (errno != EINTR) fail("send");
-        }
-
         std::string in;
-        std::size_t head_end;
-        while ((head_end = in.find("\r\n\r\n")) == std::string::npos) {
-            if (in.size() > kMaxHead) throw HttpError("response headers are too long");
-            read_some(in, deadline);
-        }
+        const std::size_t head_end = exchange(method, path, body, deadline, headers, in);
         const std::string_view head = std::string_view(in).substr(0, head_end + 2);
         HttpResponse r;
         const auto code = head.starts_with("HTTP/1.1 ") ? parse_number(head.substr(9, 3)) : std::nullopt;

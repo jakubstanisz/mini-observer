@@ -386,9 +386,9 @@ void Alerts::notify_loop(std::stop_token stop) {
         j.key("time").number(seconds(c.time_ms)).end_object();
         std::string error;
         try {
-            const auto r = HttpClient(cfg_.webhook->host, cfg_.webhook->port)
-                               .request("POST", cfg_.webhook->path, j.take(), 5s, {{"Content-Type", "application/json"}, {"Connection", "close"}});
-            if (r.status < 200 || r.status > 299) error = "HTTP " + std::to_string(r.status);
+            const int status = HttpClient(cfg_.webhook->host, cfg_.webhook->port)
+                               .request_status("POST", cfg_.webhook->path, j.take(), 5s, {{"Content-Type", "application/json"}, {"Connection", "close"}});
+            if (status < 200 || status > 299) error = "HTTP " + std::to_string(status);
         } catch (const HttpError& e) {
             error = e.what();
         }

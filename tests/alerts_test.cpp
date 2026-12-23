@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 
 #include <atomic>
+#include <thread>
 
 #include "alert/alerts.hpp"
 #include "net/cluster.hpp"
@@ -230,6 +233,33 @@ struct AlertNode {
 const std::string kBusy = R"({"name":"busy","query":"x | stats count by host","window_s":60,"every_s":1,"threshold":1})";
 
 }  // namespace
+
+// Webhooks go to servers of other people, which may answer in ways that ours never does.
+TEST(Alerts, WebhookNeedsOnlyAStatus) {
+    const auto status = [](std::string_view answer) {
+        const UniqueFd listener(::socket(AF_INET, SOCK_STREAM, 0));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t len = sizeof addr;
+        EXPECT_EQ(::bind(listener.get(), reinterpret_cast<sockaddr*>(&addr), len), 0);
+        EXPECT_EQ(::listen(listener.get(), 1), 0);
+        ::getsockname(listener.get(), reinterpret_cast<sockaddr*>(&addr), &len);
+        const std::jthread server([&] {
+            const UniqueFd c(::accept(listener.get(), nullptr, nullptr));
+            char buf[1024];
+            (void)::recv(c.get(), buf, sizeof buf, 0);
+            (void)::send(c.get(), answer.data(), answer.size(), 0);
+            while (::recv(c.get(), buf, sizeof buf, 0) > 0) {}
+        });
+        return HttpClient("127.0.0.1", ntohs(addr.sin_port)).request_status("POST", "/", "{}", 5s);
+    };
+    EXPECT_EQ(status("HTTP/1.0 200 OK\r\nServer: python\r\n\r\n"), 200);
+    EXPECT_EQ(status("HTTP/1.1 204 No Content\r\n\r\n"), 204);
+    EXPECT_EQ(status("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n"), 200);
+    EXPECT_EQ(status("HTTP/1.1 500 Oops\r\n\r\n"), 500);
+    EXPECT_THROW(status("SSH-2.0\r\n\r\n"), HttpError);
+}
 
 TEST(Alerts, Api) {
     AlertNode n;

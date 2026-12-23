@@ -33,9 +33,16 @@ public:
     // server may or may not have processed the request.
     HttpResponse request(std::string_view method, std::string_view path, std::string_view body,
                          std::chrono::milliseconds timeout, const Headers& headers = {});
+    // For servers that are not ours: reads only the status, because request() understands neither
+    // HTTP/1.0 nor bodies without a Content-Length. Closes the connection.
+    int request_status(std::string_view method, std::string_view path, std::string_view body,
+                       std::chrono::milliseconds timeout, const Headers& headers = {});
 
 private:
     using Clock = std::chrono::steady_clock;
+    // Sends a request and reads at least the headers of the answer into `in`. Returns their length.
+    std::size_t exchange(std::string_view method, std::string_view path, std::string_view body, Clock::time_point deadline,
+                         const Headers& headers, std::string& in);
     void connect(Clock::time_point deadline);
     void wait(short events, Clock::time_point deadline) const;
     std::size_t read_some(std::string& into, Clock::time_point deadline);
