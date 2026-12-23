@@ -8,15 +8,19 @@
 #include <cstdio>
 #include <iterator>
 
+#include "alert/alerts.hpp"
 #include "net/cluster.hpp"
 #include "net/hec.hpp"
 #include "net/web_assets.hpp"
 #include "util/json.hpp"
+#include "util/number.hpp"
+#include "util/text.hpp"
 
 namespace mobs {
 namespace {
 
 constexpr std::string_view kJson = "application/json";
+constexpr std::string_view kAlertsPath = "/api/v1/alerts";
 
 void reply(httpd::Response& r, int status, std::string body) {
     r.status = status;
@@ -156,6 +160,8 @@ void guarded(httpd::Response& resp, Fn fn) {
         reply_error(resp, 400, "bad_query", e.what());
     } catch (const BadRequest& e) {
         reply_error(resp, 400, "bad_request", e.what());
+    } catch (const BadAlert& e) {
+        reply_error(resp, 400, "bad_request", e.what());
     } catch (const CorruptData& e) {
         reply_error(resp, 400, "bad_request", e.what());
     } catch (const MemoryLimitExceeded& e) {
@@ -187,6 +193,35 @@ bool require_method(const httpd::Request& req, httpd::Response& resp, std::strin
     if (req.method == method || (method == "GET" && req.method == "HEAD")) return true;
     reply_error(resp, 405, "method_not_allowed", "use " + std::string(method));
     return false;
+}
+
+// Changes answer with the new list.
+void handle_alerts(Alerts& alerts, const httpd::Request& req, httpd::Response& resp) {
+    const std::string_view id_text = req.path.substr(std::min(req.path.size(), kAlertsPath.size() + 1));
+    const bool one = !id_text.empty(), reads = req.method == "GET" || req.method == "HEAD";
+    if (one ? req.method != "PUT" && req.method != "DELETE" : !reads && req.method != "POST") {
+        return reply_error(resp, 405, "method_not_allowed", one ? "use PUT or DELETE" : "use GET or POST");
+    }
+    guarded(resp, [&] {
+        if (!reads && req.method != "DELETE") {
+            // Browsers ask before they send this type to another site, and we never agree. So
+            // a page the user happens to visit cannot create alerts here.
+            const auto type = req.find_header("Content-Type");
+            if (!type || !istarts_with(*type, kJson)) throw BadRequest("Content-Type must be application/json");
+        }
+        const std::string_view body(req.body.data(), req.body.size());
+        bool found = true;
+        if (one) {
+            const auto id = parse_number(id_text);
+            found = id && *id >= 1 && *id < 1e15 &&
+                    (req.method == "PUT" ? alerts.change(static_cast<std::uint64_t>(*id), parse_alert_rule(body))
+                                         : alerts.remove(static_cast<std::uint64_t>(*id)));
+        } else if (req.method == "POST") {
+            alerts.add(parse_alert_rule(body));
+        }
+        if (!found) return reply_error(resp, 404, "not_found", "no such alert");
+        reply(resp, 200, alerts.json());
+    });
 }
 
 }  // namespace
@@ -233,12 +268,14 @@ HttpHandler ingest_handler(Store& store, std::string token) {
     };
 }
 
-HttpHandler search_handler(SearchBackend backend) {
-    return [backend = std::move(backend)](const httpd::Request& req, httpd::Response& resp) {
+HttpHandler search_handler(SearchBackend backend, Alerts* alerts) {
+    return [backend = std::move(backend), alerts](const httpd::Request& req, httpd::Response& resp) {
         if (req.path == "/api/v1/search") {
             if (require_method(req, resp, "POST")) handle_search(backend, req, resp);
         } else if (req.path == "/api/v1/stats") {
             if (require_method(req, resp, "GET")) reply(resp, 200, backend.stats_json());
+        } else if (alerts && (req.path == kAlertsPath || req.path.starts_with(std::string(kAlertsPath) + "/"))) {
+            handle_alerts(*alerts, req, resp);
         } else if (req.path == kMapPath && backend.map) {
             if (!require_method(req, resp, "POST")) return;
             guarded(resp, [&] {

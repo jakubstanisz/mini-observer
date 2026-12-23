@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <stop_token>
 #include <string>
@@ -20,6 +21,7 @@ namespace {
 constexpr const char* kUsage = R"(usage: miniobserver serve --token TOKEN [options]
        miniobserver coordinate --nodes HOST:PORT,... [--bind ADDR] [--search-port N]
                                [--search-workers N] [--query-timeout-ms N]
+                               [--alerts FILE [--webhook URL]]
        miniobserver agent --token TOKEN --files PATH,... [options]
 
 serve options:
@@ -38,6 +40,7 @@ serve options:
   --max-disk-mb N       delete oldest segments above this    (default: keep)
   --search-threads N    threads per query                    (default 4)
   --query-timeout-ms N                                       (default 30000)
+  --webhook URL         told when an alert starts or ends    (http:// only)
 
 agent options (sends log files to a server and follows them):
 
@@ -115,6 +118,16 @@ std::vector<mobs::NodeAddress> addresses(Options& opt, const std::string& name, 
     }
 }
 
+std::optional<mobs::Webhook> webhook(Options& opt) {
+    const std::string url = opt.text("--webhook", "");
+    if (url.empty()) return std::nullopt;
+    try {
+        return mobs::parse_webhook(url);
+    } catch (const std::invalid_argument& e) {
+        throw UsageError(std::string("--webhook: ") + e.what());
+    }
+}
+
 int serve(Options opt, const sigset_t& signals) {
     mobs::NodeConfig c;
     c.token = token(opt);
@@ -131,6 +144,7 @@ int serve(Options opt, const sigset_t& signals) {
     c.store.max_disk_bytes = opt.number("--max-disk-mb", 0, 1, 100'000'000) << 20;
     c.limits.threads = opt.number("--search-threads", 4, 1, 256);
     c.limits.timeout = std::chrono::milliseconds(opt.number("--query-timeout-ms", 30'000, 1, 3'600'000));
+    c.webhook = webhook(opt);
     opt.finish();
 
     mobs::Node node(c);
@@ -143,7 +157,7 @@ int serve(Options opt, const sigset_t& signals) {
     return 0;
 }
 
-// Answers searches by asking other nodes; stores nothing itself.
+// Answers searches by asking other nodes; stores nothing itself except alerts.
 int coordinate(Options opt, const sigset_t& signals) {
     auto nodes = addresses(opt, "--nodes", "");
     mobs::SearchLimits limits;
@@ -152,11 +166,18 @@ int coordinate(Options opt, const sigset_t& signals) {
     c.bind_address = opt.text("--bind", "127.0.0.1");
     c.port = static_cast<std::uint16_t>(opt.number("--search-port", 8089, 0, 65535));
     c.workers = opt.number("--search-workers", 4, 1, 256);
+    mobs::AlertsConfig alerts_config;
+    alerts_config.file = opt.text("--alerts", "");
+    alerts_config.webhook = webhook(opt);
+    if (alerts_config.webhook && alerts_config.file.empty()) throw UsageError("--webhook needs --alerts");
     opt.finish();
 
     const std::size_t count = nodes.size();
     const std::string bind = c.bind_address;
-    mobs::BackgroundServer server(c, mobs::search_handler(mobs::cluster_backend(std::move(nodes), limits)));
+    const auto backend = mobs::cluster_backend(std::move(nodes), limits);
+    std::optional<mobs::Alerts> alerts;
+    if (!alerts_config.file.empty()) alerts.emplace(alerts_config, backend.search);
+    mobs::BackgroundServer server(c, mobs::search_handler(backend, alerts ? &*alerts : nullptr));
     std::printf("miniobserver: coordinating %zu node(s)\n", count);
     std::printf("miniobserver: search http://%s:%u/api/v1/search\n", bind.c_str(), server.port());
     std::fflush(stdout);

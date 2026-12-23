@@ -33,8 +33,9 @@ httpd::ServerConfig server_config(const std::string& bind, std::uint16_t port, s
 
 Node::Node(NodeConfig cfg)
     : store_(cfg.store),
+      alerts_({cfg.store.dir / "alerts.json", cfg.webhook}, local_backend(store_, cfg.limits).search),
       ingest_(server_config(cfg.bind, cfg.ingest_port, cfg.ingest_workers), ingest_handler(store_, cfg.token)),
       search_(server_config(cfg.bind, cfg.search_port, cfg.search_workers),
-              search_handler(local_backend(store_, cfg.limits))) {}
+              search_handler(local_backend(store_, cfg.limits), &alerts_)) {}
 
 }  // namespace mobs

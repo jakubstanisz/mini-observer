@@ -12,6 +12,8 @@
 
 namespace mobs {
 
+class Alerts;
+
 using HttpHandler = httpd::Connection::Handler;
 
 // Answers searches: this node's own data, or a cluster behind it.
@@ -25,8 +27,9 @@ struct SearchBackend {
 // POST /services/collector[/event[/1.0]], GET /services/collector/health
 HttpHandler ingest_handler(Store& store, std::string token);
 
-// GET / (web page), POST /api/v1/search, GET /api/v1/stats, GET /healthz, and POST /internal/v1/map on nodes
-HttpHandler search_handler(SearchBackend backend);
+// GET / (web page), POST /api/v1/search, GET /api/v1/stats, GET /healthz, POST /internal/v1/map on nodes,
+// and with `alerts`: GET and POST /api/v1/alerts, PUT and DELETE /api/v1/alerts/<id>
+HttpHandler search_handler(SearchBackend backend, Alerts* alerts = nullptr);
 
 SearchBackend local_backend(const Store& store, SearchLimits limits);
 
