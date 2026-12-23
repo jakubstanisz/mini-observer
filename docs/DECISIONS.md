@@ -23,3 +23,8 @@ Format: what was chosen, what was rejected, why.
    runs. Rejected: comparing with a tolerance in tests, which would only hide it.
 11. **Median and MAD instead of Isolation Forest**, although the latter scored better on NAB
    (F1 0.31 against 0.26): no training step, no model to store, and an explainable score.
+12. **Plain JavaScript modules embedded in the binary.** Rejected: React with a bundler. Three
+   pages do not need it, and the server would no longer build with CMake alone. Cost: charts
+   are written by hand.
+13. **The histogram is a second query.** The event search stops as soon as it has the newest
+   events, so it cannot count all of them. Two requests keep the list fast.

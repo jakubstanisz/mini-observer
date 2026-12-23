@@ -2,7 +2,7 @@
 
 A small log search engine in C++20: it ingests events through a Splunk-compatible HTTP endpoint, stores them durably, indexes them and answers queries in a subset of SPL.
 
-![Errors per minute and host in the web page](docs/screenshot.jpg)
+![Dashboard with server errors by host; unusual values are circled](docs/dashboard.jpg)
 
 ## Try it
 
@@ -11,6 +11,7 @@ brew install cmake epoll-shim simdjson zstd googletest                          
 sudo apt install build-essential cmake git libsimdjson-dev libzstd-dev libgtest-dev   # Ubuntu 24.04
 
 ./scripts/demo.sh            # builds, sends 1,000,000 generated events, runs queries, then open http://localhost:8089
+                             # new events keep arriving, and every few minutes one host has a bad minute
 ./scripts/demo_cluster.sh    # three nodes and a coordinator; one node is stopped halfway
 ```
 
@@ -56,6 +57,18 @@ flowchart LR
 
 The HTTP layer is [my own epoll server](https://github.com/jakubstanisz/high-performance-http-server), used as a library. File formats, durability and the grammar are in [docs/DESIGN.md](docs/DESIGN.md), rejected alternatives in [docs/DECISIONS.md](docs/DECISIONS.md).
 
+### Web page
+
+Plain JavaScript modules, compiled into the binary. No framework, no build step, nothing loaded from other servers.
+
+- **Search:** events over time (drag to zoom), fields with their most frequent values (click to filter), highlighted matches, suggestions, and the query in the address so that it can be shared.
+- **How it ran:** every block on disk, colored by whether it was read or why it was skipped, the work of each thread, and a comparison with a full scan.
+- **Dashboard:** saved queries refreshed every 5 seconds. Panels can be added and edited; they are kept in the browser.
+
+![One of 1,072 blocks was read to find one request](docs/engine.jpg)
+
+![Search results with histogram and fields](docs/search.jpg)
+
 ### Query language
 
 `words`, `"a phrase"`, `prefix*`, `field=value`, `!= < <= > >=`, `AND OR NOT ( )`, then `| where`, `| stats`, `| timechart span=5m`, `| sort`, `| head`, `| anomalies`. Aggregates: `count sum avg min max pNN`, with `as` and `by`. Fields come from JSON events and `key=value` text at search time.
@@ -99,7 +112,7 @@ The index is worth 280x for a rare term and only about 2x for a common one, beca
 | fixed threshold | 0.36 | 0.22 | 0.27 |
 | Isolation Forest (scikit-learn) | 0.20 | 0.65 | 0.31 |
 
-It finds most labelled anomalies but raises many false alarms, and Isolation Forest is better overall. I kept the simple rule because it needs no training, explains itself (`expected`, `score`) and runs inside a query. It suits narrowing down a chart, not paging someone at night. The protocol is in [eval/evaluate.py](eval/evaluate.py) and is simpler than NAB's own score.
+It finds most labelled anomalies but raises many false alarms, and Isolation Forest is better overall. I kept the simple rule because it needs no training, explains itself (`expected`, `score`) and runs inside a query. After a long incident the return to normal is marked too, because the incident has become the expected value. It suits narrowing down a chart, not paging someone at night. The protocol is in [eval/evaluate.py](eval/evaluate.py) and is simpler than NAB's own score.
 
 ## Verification
 
@@ -108,15 +121,16 @@ It finds most labelled anomalies but raises many false alarms, and Isolation For
 - **Fuzzing:** query engine, WAL replay and segment reader with libFuzzer, about 4.5 million runs in total without a finding.
 - **Damage:** flipping any single byte of a small segment or a WAL record is detected.
 - **Sanitizers:** the whole suite, crash test included, passes under ASan + UBSan and under TSan.
+- **CI:** the suite runs on Ubuntu 24.04 in Release, ASan + UBSan and TSan builds; the Docker image and a Compose cluster that loses a node are tested too.
 - **Injected defects:** five deliberate bugs were put into the code. Four were caught at once; the fifth showed a missing test, which was added.
 
 The benchmark also found a bug: with several threads `avg` changed in its 15th digit from run to run, because sums were added in a different order. Sums now carry their rounding error.
 
 ## Limitations
 
-- **Tested on macOS only so far.** The CI workflow covers Linux, Docker and the Compose cluster, but it has not run yet. Locally, all sources also pass a GCC 16 syntax check.
 - The search API has no authentication. Everything listens on 127.0.0.1 unless told otherwise.
 - No TLS, no replication: when a node is down its data is missing, and the result says so (`"partial": true`). Surviving that would need every WAL record on several nodes and an agreement about which copy leads, for example with Raft.
+- The page was checked by hand in one browser engine (Chromium). Automated tests cover its query text functions, axis steps and choice of chart.
 - Delivery is at-least-once. A client that repeats a request after a timeout can store it twice.
 - Long queries can occupy all search workers. Small segments are never compacted.
 - Power loss was not tested, only process crashes.
