@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "net/cluster.hpp"
 #include "net/hec.hpp"
 #include "util/json.hpp"
 
@@ -108,16 +109,16 @@ SearchRequest parse_search_request(std::string_view body) {
     return r;
 }
 
-void handle_search(const SearchBackend& backend, const httpd::Request& req, httpd::Response& resp) {
+// Runs fn and turns its exceptions into error replies.
+template <class Fn>
+void guarded(httpd::Response& resp, Fn fn) {
     try {
-        const auto start = std::chrono::steady_clock::now();
-        const auto r = parse_search_request({req.body.data(), req.body.size()});
-        const SearchResult result = backend.search(r);
-        const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
-        reply(resp, 200, to_json(result, elapsed.count()));
+        fn();
     } catch (const ParseError& e) {
         reply_error(resp, 400, "bad_query", e.what(), e.position);
     } catch (const BadRequest& e) {
+        reply_error(resp, 400, "bad_request", e.what());
+    } catch (const CorruptData& e) {
         reply_error(resp, 400, "bad_request", e.what());
     } catch (const MemoryLimitExceeded& e) {
         reply_error(resp, 400, "memory_limit", e.what());
@@ -125,10 +126,22 @@ void handle_search(const SearchBackend& backend, const httpd::Request& req, http
         reply_error(resp, 400, "too_many_rows", e.what());
     } catch (const QueryTimeout& e) {
         reply_error(resp, 504, "timeout", e.what());
+    } catch (const ClusterUnavailable& e) {
+        reply_error(resp, 502, "cluster_unavailable", e.what());
     } catch (const std::exception& e) {
         std::fprintf(stderr, "search: %s\n", e.what());
         reply_error(resp, 500, "internal", "internal error, see the server log");
     }
+}
+
+void handle_search(const SearchBackend& backend, const httpd::Request& req, httpd::Response& resp) {
+    guarded(resp, [&] {
+        const auto start = std::chrono::steady_clock::now();
+        const auto r = parse_search_request({req.body.data(), req.body.size()});
+        const SearchResult result = backend.search(r);
+        const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+        reply(resp, 200, to_json(result, elapsed.count()));
+    });
 }
 
 // True if the method is allowed; otherwise the reply is 405.
@@ -188,6 +201,12 @@ HttpHandler search_handler(SearchBackend backend) {
             if (require_method(req, resp, "POST")) handle_search(backend, req, resp);
         } else if (req.path == "/api/v1/stats") {
             if (require_method(req, resp, "GET")) reply(resp, 200, backend.stats_json());
+        } else if (req.path == kMapPath && backend.map) {
+            if (!require_method(req, resp, "POST")) return;
+            guarded(resp, [&] {
+                reply(resp, 200, backend.map({req.body.data(), req.body.size()}));
+                resp.content_type = "application/octet-stream";
+            });
         } else if (req.path == "/healthz") {
             if (require_method(req, resp, "GET")) reply(resp, 200, R"({"status":"ok"})");
         } else {
@@ -199,6 +218,7 @@ HttpHandler search_handler(SearchBackend backend) {
 SearchBackend local_backend(const Store& store, SearchLimits limits) {
     SearchBackend b;
     b.search = [&store, limits](const SearchRequest& r) { return search(r, store.snapshot(), limits); };
+    b.map = [&store, limits](std::string_view body) { return handle_map_request(body, store.snapshot(), limits); };
     b.stats_json = [&store] {
         const StoreStats s = store.stats();
         JsonWriter j;

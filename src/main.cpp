@@ -6,12 +6,17 @@
 #include <map>
 #include <string>
 
+#include "net/cluster.hpp"
 #include "net/node.hpp"
 #include "util/number.hpp"
 
 namespace {
 
 constexpr const char* kUsage = R"(usage: miniobserver serve --token TOKEN [options]
+       miniobserver coordinate --nodes HOST:PORT,... [--bind ADDR] [--search-port N]
+                               [--search-workers N] [--query-timeout-ms N]
+
+serve options:
 
   --token TOKEN         HEC token clients must send (or MINIOBSERVER_TOKEN)
   --data DIR            data directory                       (default ./data)
@@ -110,6 +115,32 @@ int serve(Options opt, const sigset_t& signals) {
     return 0;
 }
 
+// Answers searches by asking other nodes; stores nothing itself.
+int coordinate(Options opt, const sigset_t& signals) {
+    std::vector<mobs::NodeAddress> nodes;
+    try {
+        nodes = mobs::parse_nodes(opt.text("--nodes", ""));
+    } catch (const std::invalid_argument& e) {
+        throw UsageError(std::string("--nodes: ") + e.what());
+    }
+    mobs::SearchLimits limits;
+    limits.timeout = std::chrono::milliseconds(opt.number("--query-timeout-ms", 30'000, 1, 3'600'000));
+    httpd::ServerConfig c;
+    c.bind_address = opt.text("--bind", "127.0.0.1");
+    c.port = static_cast<std::uint16_t>(opt.number("--search-port", 8089, 0, 65535));
+    c.workers = opt.number("--search-workers", 4, 1, 256);
+    opt.finish();
+
+    const std::size_t count = nodes.size();
+    const std::string bind = c.bind_address;
+    mobs::BackgroundServer server(c, mobs::search_handler(mobs::cluster_backend(std::move(nodes), limits)));
+    std::printf("miniobserver: coordinating %zu node(s)\n", count);
+    std::printf("miniobserver: search http://%s:%u/api/v1/search\n", bind.c_str(), server.port());
+    std::fflush(stdout);
+    wait_for_signal(signals);
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -126,6 +157,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (command == "serve") return serve(Options(argc, argv), signals);
+        if (command == "coordinate") return coordinate(Options(argc, argv), signals);
         throw UsageError(command.empty() ? "missing command" : "unknown command " + command);
     } catch (const UsageError& e) {
         std::fprintf(stderr, "miniobserver: %s\n\n%s", e.what(), kUsage);

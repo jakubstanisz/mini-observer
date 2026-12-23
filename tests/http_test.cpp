@@ -1,6 +1,9 @@
 // End-to-end tests over real TCP.
 #include <gtest/gtest.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 
+#include "net/cluster.hpp"
 #include "net/http_client.hpp"
 #include "net/node.hpp"
 #include "temp_dir.hpp"
@@ -120,4 +123,95 @@ TEST(Api, ParseTime) {
     EXPECT_EQ(parse_time("-1.5m", 100'000), 10'000);
     EXPECT_EQ(parse_time("12.5", 0), 12'500);
     for (auto s : {"", "-", "-5", "-5y", "+5m", "yesterday", "-m"}) EXPECT_FALSE(parse_time(s, 0)) << s;
+}
+
+namespace {
+struct TestCluster {
+    std::vector<std::unique_ptr<TestNode>> nodes;
+    std::unique_ptr<BackgroundServer> coordinator;
+    explicit TestCluster(int n, SearchLimits limits = {}, std::vector<NodeAddress> extra = {}) {
+        std::vector<NodeAddress> addresses = std::move(extra);
+        for (int i = 0; i < n; ++i) {
+            nodes.push_back(std::make_unique<TestNode>());
+            addresses.push_back({"127.0.0.1", nodes.back()->node->search_port()});
+        }
+        httpd::ServerConfig c;
+        c.bind_address = "127.0.0.1";
+        c.port = 0;
+        coordinator = std::make_unique<BackgroundServer>(c, search_handler(cluster_backend(addresses, limits)));
+    }
+    HttpResponse query(const std::string& json) const {
+        return HttpClient("127.0.0.1", coordinator->port()).request("POST", "/api/v1/search", json, 10s);
+    }
+};
+std::string without_stats(const std::string& s) { return s.substr(0, s.find(",\"stats\"")); }
+}  // namespace
+
+TEST(Cluster, SameAnswersAsOneNodeWithAllData) {
+    TestCluster c(3);
+    TestNode all;
+    for (int i = 0; i < 300; ++i) {
+        const std::string e = R"({"time":)" + std::to_string(1000 + i) + R"(,"host":"h)" + std::to_string(i % 4) +
+                              R"(","event":"ms=)" + std::to_string(i * 37 % 101) + R"("})";
+        ASSERT_EQ(all.post(e).status, 200);
+        ASSERT_EQ(c.nodes[static_cast<std::size_t>(i * i % 3)]->post(e).status, 200);
+        if (i == 150) c.nodes[0]->node->store().flush();
+    }
+    for (const char* q : {"| stats count avg(ms) p95(ms) by host", "ms>50 | timechart span=1m sum(ms)", "ms<20", "h1 OR ms=7 | sort -ms | head 3",
+                          "| stats count by ms | where count>2 | sort -count ms | head 5"}) {
+        const std::string body = std::string(R"({"query":")") + q + R"("})";
+        const auto a = c.query(body), b = all.query(body);
+        EXPECT_EQ(a.status, 200);
+        EXPECT_EQ(without_stats(a.body), without_stats(b.body)) << q;
+    }
+    EXPECT_EQ(c.query(R"({"query":"a |"})").status, 400);
+}
+
+TEST(Cluster, LostNodeMakesTheResultPartial) {
+    TestCluster c(3);
+    for (auto& n : c.nodes) n->post(R"({"event":"x"})");
+    const std::string q = R"({"query":"| stats count"})";
+    EXPECT_TRUE(contains(c.query(q).body, R"("rows":[[3]],"truncated":false,"partial":false,"warnings":[])"));
+    c.nodes[1].reset();
+    auto r = c.query(q);
+    EXPECT_EQ(r.status, 200);
+    EXPECT_TRUE(contains(r.body, R"("rows":[[2]],"truncated":false,"partial":true,"warnings":["node 127.0.0.1:)")) << r.body;
+    c.nodes[0].reset();
+    c.nodes[2].reset();
+    r = c.query(q);
+    EXPECT_EQ(r.status, 502);
+    EXPECT_TRUE(contains(r.body, "cluster_unavailable"));
+}
+
+// A node that accepts the connection but never answers must not block the query forever.
+TEST(Cluster, SilentNodeIsGivenUpOn) {
+    const UniqueFd silent(::socket(AF_INET, SOCK_STREAM, 0));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof addr;
+    ASSERT_EQ(::bind(silent.get(), reinterpret_cast<sockaddr*>(&addr), len), 0);
+    ASSERT_EQ(::listen(silent.get(), 8), 0);
+    ::getsockname(silent.get(), reinterpret_cast<sockaddr*>(&addr), &len);
+
+    SearchLimits l;
+    l.timeout = 300ms;
+    TestCluster c(1, l, {{"127.0.0.1", ntohs(addr.sin_port)}});
+    c.nodes[0]->post(R"({"event":"x"})");
+    const auto start = std::chrono::steady_clock::now();
+    const auto r = c.query(R"({"query":"| stats count"})");
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 5s);
+    EXPECT_TRUE(contains(r.body, R"("rows":[[1]])")) << r.body;
+    EXPECT_TRUE(contains(r.body, "timed out")) << r.body;
+}
+
+TEST(Cluster, NodeRejectsGarbage) {
+    TestNode n;
+    const auto r = HttpClient("127.0.0.1", n.node->search_port()).request("POST", kMapPath, "garbage", 5s);
+    EXPECT_EQ(r.status, 400);
+}
+
+TEST(Cluster, ParseNodes) {
+    EXPECT_EQ(parse_nodes("a:1,b:2").at(1).name(), "b:2");
+    for (const char* s : {"", "a", "a:", ":1", "a:0", "a:70000", "a:1,"}) EXPECT_THROW(parse_nodes(s), std::invalid_argument) << s;
 }

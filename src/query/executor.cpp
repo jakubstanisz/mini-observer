@@ -86,7 +86,7 @@ void PartialResult::merge(PartialResult&& o) {
     warnings.insert(warnings.end(), o.warnings.begin(), o.warnings.end());
     aggregator_.merge(o.aggregator_);
     for (Hit& h : o.hits_) {
-        budget_->release(h.event.memory());  // moved, not copied
+        o.budget_->release(h.event.memory());  // moved, not copied
         add_hit(std::move(h));
     }
 }

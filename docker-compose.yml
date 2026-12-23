@@ -1,0 +1,28 @@
+# Three nodes with their own data and a coordinator. Search: http://localhost:8089
+x-node: &node
+  build: .
+  image: miniobserver
+  environment:
+    MINIOBSERVER_TOKEN: ${MINIOBSERVER_TOKEN:-demo-token}
+
+services:
+  node1:
+    <<: *node
+    ports: ["127.0.0.1:8088:8088"]
+    volumes: ["node1:/data"]
+  node2:
+    <<: *node
+    volumes: ["node2:/data"]
+  node3:
+    <<: *node
+    volumes: ["node3:/data"]
+  coordinator:
+    image: miniobserver
+    command: ["coordinate", "--nodes", "node1:8089,node2:8089,node3:8089", "--bind", "0.0.0.0"]
+    ports: ["127.0.0.1:8089:8089"]
+    depends_on: [node1, node2, node3]
+
+volumes:
+  node1:
+  node2:
+  node3:

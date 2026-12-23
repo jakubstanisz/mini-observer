@@ -45,3 +45,13 @@ jobs:
           curl -fs localhost:8089/api/v1/search -d '{"query":"| stats count"}' | tee answer.json
           grep -q '"rows":\[\[10000\]\]' answer.json
           docker stop mo && docker logs mo
+      - name: Cluster with a lost node
+        run: |
+          docker compose up -d
+          for _ in $(seq 30); do curl -fs localhost:8089/healthz && break; sleep 1; done
+          for n in node1 node2 node3; do docker compose exec -T $n loadgen --token demo-token --events 3000; done
+          ask() { curl -fs localhost:8089/api/v1/search -d '{"query":"| stats count"}'; }
+          ask | tee all.json; grep -q '"rows":\[\[9000\]\]' all.json; grep -q '"partial":false' all.json
+          docker compose stop node2
+          ask | tee two.json; grep -q '"rows":\[\[6000\]\]' two.json; grep -q '"partial":true' two.json
+          docker compose down -v

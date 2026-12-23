@@ -18,12 +18,14 @@ using HttpHandler = httpd::Connection::Handler;
 struct SearchBackend {
     std::function<SearchResult(const SearchRequest&)> search;
     std::function<std::string()> stats_json;
+    // Map half for a coordinator (request body -> response body); empty on a coordinator.
+    std::function<std::string(std::string_view)> map;
 };
 
 // POST /services/collector[/event[/1.0]], GET /services/collector/health
 HttpHandler ingest_handler(Store& store, std::string token);
 
-// POST /api/v1/search, GET /api/v1/stats, GET /healthz
+// POST /api/v1/search, GET /api/v1/stats, GET /healthz, and POST /internal/v1/map on nodes
 HttpHandler search_handler(SearchBackend backend);
 
 SearchBackend local_backend(const Store& store, SearchLimits limits);
