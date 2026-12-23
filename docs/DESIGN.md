@@ -137,6 +137,14 @@ out; the result then has `"partial": true` and a warning naming the node. Only w
 answers is the query an error. The protocol has no authentication and belongs on a private
 network.
 
+## Query trace
+
+`"trace": true` in a search request adds what happened to every block, one character each:
+`m` read and contains matches, `r` read in vain, `i` ruled out by the index, `t` outside the
+time range, `n` not needed because enough newer events were found, `x` unreadable. Segments
+and buffers also report the thread that scanned them and when. Nodes send the trace to the
+coordinator with their partial result.
+
 ## Anomalies
 
 For each series (the text columns of a table) a value `x` is compared with the median `m` of

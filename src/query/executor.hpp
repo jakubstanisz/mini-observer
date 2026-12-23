@@ -21,6 +21,7 @@ struct SearchRequest {
     std::int64_t latest_ms = INT64_MAX;   // exclusive
     std::size_t limit = 100;              // events returned when the query has no "head"
     bool use_index = true;                // off: scan everything (tests and benchmarks)
+    bool trace = false;                   // report what happened to every block
 };
 
 struct SearchLimits {
@@ -47,6 +48,26 @@ struct ScanStats {
     void merge(const ScanStats& o);
 };
 
+// What a query did with one segment or in-memory buffer.
+struct ScanTrace {
+    // One character per block of a segment.
+    enum Block : char {
+        kMatched = 'm',      // read, contains matching events
+        kNoMatch = 'r',      // read in vain
+        kIndex = 'i',        // the index ruled it out
+        kTime = 't',         // outside the time range
+        kNotNeeded = 'n',    // enough newer events were already found
+        kNotReached = 'x',   // the segment could not be read
+    };
+    std::uint64_t node = 0, gen = 0;
+    bool buffer = false;  // in memory, has no blocks
+    std::uint64_t events = 0;
+    std::int64_t min_time = 0, max_time = 0;  // 0 for buffers
+    std::uint64_t thread = 0;
+    double start_ms = 0, end_ms = 0;  // since the map step began on this node
+    std::string blocks;
+};
+
 // An event with its position, which makes the order of equal times deterministic.
 struct Hit {
     Event event;
@@ -70,7 +91,7 @@ private:
     friend PartialResult run_map(const Plan&, const Snapshot&, const SearchLimits&);
     Query query_;
     std::int64_t earliest_, latest_;
-    bool use_index_;
+    bool use_index_, trace_;
     ExprPtr predicate_;                     // filter and leading "where" commands
     const StatsCommand* stats_ = nullptr;   // aggregated by map
     std::size_t top_n_ = 0;                 // newest events to keep, 0 = all
@@ -84,6 +105,7 @@ public:
 
     ScanStats stats;
     std::vector<std::string> warnings;  // not empty: some data could not be read
+    std::vector<ScanTrace> trace;       // only if requested
 
     void merge(PartialResult&& o);
     std::string encode() const;
@@ -111,8 +133,12 @@ struct SearchResult {
     bool truncated = false;  // more rows exist than were returned
     ScanStats stats;
     std::vector<std::string> warnings;
+    std::vector<ScanTrace> trace;
+    double map_ms = 0, reduce_ms = 0;
 };
-SearchResult run_reduce(const Plan& plan, PartialResult&& partial, const SearchLimits& limits);
+// Sets map_ms and reduce_ms; `start` is when the map half began.
+SearchResult run_reduce(const Plan& plan, PartialResult&& partial, const SearchLimits& limits,
+                        std::chrono::steady_clock::time_point start);
 
 // Both halves on one node.
 SearchResult search(const SearchRequest& r, const Snapshot& s, const SearchLimits& l);

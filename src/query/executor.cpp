@@ -36,7 +36,7 @@ void ScanStats::merge(const ScanStats& o) {
     events_matched += o.events_matched;
 }
 
-Plan::Plan(const SearchRequest& r) : query_(parse_query(r.query)), earliest_(r.earliest_ms), latest_(r.latest_ms), use_index_(r.use_index) {
+Plan::Plan(const SearchRequest& r) : query_(parse_query(r.query)), earliest_(r.earliest_ms), latest_(r.latest_ms), use_index_(r.use_index), trace_(r.trace) {
     predicate_ = std::move(query_.filter);
     auto& commands = query_.commands;
     while (next_command_ < commands.size()) {
@@ -88,6 +88,7 @@ void PartialResult::add_hit(Hit h) {
 void PartialResult::merge(PartialResult&& o) {
     stats.merge(o.stats);
     warnings.insert(warnings.end(), o.warnings.begin(), o.warnings.end());
+    std::move(o.trace.begin(), o.trace.end(), std::back_inserter(trace));
     aggregator_.merge(o.aggregator_);
     for (Hit& h : o.hits_) {
         o.budget_->release(h.event.memory());  // moved, not copied
@@ -103,6 +104,15 @@ std::string PartialResult::encode() const {
     }
     w.varint(warnings.size());
     for (const auto& s : warnings) w.str(s);
+    w.varint(trace.size());
+    for (const auto& t : trace) {
+        for (const auto v : {t.gen, std::uint64_t{t.buffer}, t.events, t.thread}) w.varint(v);
+        w.fixed(t.min_time);
+        w.fixed(t.max_time);
+        w.fixed(t.start_ms);
+        w.fixed(t.end_ms);
+        w.str(t.blocks);
+    }
     aggregator_.encode(w);
     w.varint(hits_.size());
     for (const Hit& h : hits_) {
@@ -123,6 +133,21 @@ void PartialResult::merge_encoded(std::string_view data, std::uint64_t node) {
     stats.merge(s);
     const std::size_t n_warnings = r.count(1);
     for (std::size_t i = 0; i < n_warnings; ++i) warnings.emplace_back(r.str());
+    const std::size_t n_traces = r.count(37);
+    for (std::size_t i = 0; i < n_traces; ++i) {
+        ScanTrace t;
+        t.node = node;
+        t.gen = r.varint();
+        t.buffer = r.varint() != 0;
+        t.events = r.varint();
+        t.thread = r.varint();
+        t.min_time = r.fixed<std::int64_t>();
+        t.max_time = r.fixed<std::int64_t>();
+        t.start_ms = r.fixed<double>();
+        t.end_ms = r.fixed<double>();
+        t.blocks = r.str();
+        trace.push_back(std::move(t));
+    }
     aggregator_.merge_encoded(r);
     const std::size_t n_hits = r.count(15);
     EventView v;
@@ -141,10 +166,15 @@ void PartialResult::merge_encoded(std::string_view data, std::uint64_t node) {
 // Work of one thread of the map half.
 class MapRun {
 public:
-    MapRun(const Plan& p, Clock::time_point deadline, std::shared_ptr<MemoryBudget> budget)
-        : plan_(p), deadline_(deadline), out_(p, std::move(budget)) {}
+    MapRun(const Plan& p, Clock::time_point start, Clock::time_point deadline, std::size_t thread,
+           std::shared_ptr<MemoryBudget> budget)
+        : plan_(p), start_(start), deadline_(deadline), thread_(thread), out_(p, std::move(budget)) {}
 
     void scan(const Segment& s) {
+        ScanTrace t{.gen = s.gen(), .events = s.event_count(), .min_time = s.min_time(), .max_time = s.max_time()};
+        t.blocks.assign(s.blocks().size(), ScanTrace::kNotReached);
+        blocks_ = t.blocks.data();
+        t.start_ms = elapsed_ms();
         try {
             scan_segment(s);
         } catch (const CorruptData& e) {
@@ -152,9 +182,12 @@ public:
         } catch (const std::system_error& e) {
             unreadable(s, e.what());
         }
+        record(std::move(t));
     }
 
     void scan(const BufferSnapshot& b) {
+        ScanTrace t{.gen = b.gen, .buffer = true};
+        t.start_ms = elapsed_ms();
         std::uint64_t ordinal = 0;
         for (const auto& batch : b.batches) {
             check_deadline();
@@ -163,11 +196,20 @@ public:
                 consider(b.gen, ordinal++);
             }
         }
+        t.events = ordinal;
+        record(std::move(t));
     }
 
     PartialResult take() { return std::move(out_); }
 
 private:
+    double elapsed_ms() const { return std::chrono::duration<double, std::milli>(Clock::now() - start_).count(); }
+    void record(ScanTrace t) {
+        if (!plan_.trace_) return;
+        t.thread = thread_;
+        t.end_ms = elapsed_ms();
+        out_.trace.push_back(std::move(t));
+    }
     void unreadable(const Segment& s, const std::string& why) {
         out_.warnings.push_back("segment " + std::to_string(s.gen()) + " could not be read: " + why);
     }
@@ -179,21 +221,30 @@ private:
     void scan_segment(const Segment& s) {
         ++out_.stats.segments;
         out_.stats.blocks += s.blocks().size();
-        if (!overlaps(s.min_time(), s.max_time()) || !out_.wants(s.max_time())) {
+        const bool in_range = overlaps(s.min_time(), s.max_time());
+        if (!in_range || !out_.wants(s.max_time())) {
             ++out_.stats.segments_skipped_by_time;
+            std::fill_n(blocks_, s.blocks().size(), in_range ? ScanTrace::kNotNeeded : ScanTrace::kTime);
             return;
         }
         check_deadline();
         std::optional<std::vector<std::uint32_t>> wanted;
         if (plan_.use_index_) wanted = candidates(*plan_.predicate_, s);
+        std::fill_n(blocks_, s.blocks().size(), ScanTrace::kIndex);
         if (wanted && wanted->empty()) {
             ++out_.stats.segments_skipped_by_index;
             return;
         }
         for (std::size_t i = s.blocks().size(); i-- > 0;) {
             const auto& b = s.blocks()[i];
-            if (!overlaps(b.min_time, b.max_time)) continue;
-            if (!out_.wants(b.max_time)) break;  // earlier blocks are older still
+            if (!overlaps(b.min_time, b.max_time)) {
+                blocks_[i] = ScanTrace::kTime;
+                continue;
+            }
+            if (!out_.wants(b.max_time)) {  // earlier blocks are older still
+                std::fill_n(blocks_, i + 1, ScanTrace::kNotNeeded);
+                break;
+            }
             std::vector<std::uint32_t>::const_iterator next, end;
             if (wanted) {
                 next = std::lower_bound(wanted->begin(), wanted->end(), b.first);
@@ -203,6 +254,7 @@ private:
             check_deadline();
             const auto block = s.read_block(i);
             ++out_.stats.blocks_read;
+            const auto matched_before = out_.stats.events_matched;
             for (std::uint32_t ordinal = b.first; block->next(view_); ++ordinal) {
                 if (wanted) {
                     if (next == end) break;
@@ -211,6 +263,7 @@ private:
                 }
                 consider(s.gen(), ordinal);
             }
+            blocks_[i] = out_.stats.events_matched > matched_before ? ScanTrace::kMatched : ScanTrace::kNoMatch;
         }
     }
 
@@ -227,14 +280,17 @@ private:
     }
 
     const Plan& plan_;
-    const Clock::time_point deadline_;
+    const Clock::time_point start_, deadline_;
+    const std::size_t thread_;
+    char* blocks_ = nullptr;  // states of the current segment's blocks
     PartialResult out_;
     EventView view_;
     EventFields fields_;
 };
 
 PartialResult run_map(const Plan& plan, const Snapshot& snapshot, const SearchLimits& limits) {
-    const auto deadline = Clock::now() + limits.timeout;
+    const auto start = Clock::now();
+    const auto deadline = start + limits.timeout;
     const auto budget = std::make_shared<MemoryBudget>(limits.memory_bytes);
 
     // Newest first, so that a "newest N" query can stop early.
@@ -256,7 +312,7 @@ PartialResult run_map(const Plan& plan, const Snapshot& snapshot, const SearchLi
     // threads would read segments that the first one makes unnecessary.
     const std::size_t threads = plan.top_n_ > 0 ? 1 : std::clamp<std::size_t>(tasks, 1, std::max<std::size_t>(limits.threads, 1));
     std::vector<std::unique_ptr<MapRun>> runs;
-    for (std::size_t t = 0; t < threads; ++t) runs.push_back(std::make_unique<MapRun>(plan, deadline, budget));
+    for (std::size_t t = 0; t < threads; ++t) runs.push_back(std::make_unique<MapRun>(plan, start, deadline, t, budget));
     std::vector<std::exception_ptr> errors(threads);
     {
         std::vector<std::jthread> helpers;
@@ -429,6 +485,10 @@ struct Reducer {
         out.table = std::move(table);
         out.stats = p.stats;
         out.warnings = std::move(p.warnings);
+        out.trace = std::move(p.trace);
+        std::sort(out.trace.begin(), out.trace.end(), [](const ScanTrace& a, const ScanTrace& b) {
+            return std::tie(a.node, b.gen) < std::tie(b.node, a.gen);  // newest segment first
+        });
         return out;
     }
 
@@ -444,13 +504,19 @@ struct Reducer {
     }
 };
 
-SearchResult run_reduce(const Plan& plan, PartialResult&& partial, const SearchLimits& limits) {
-    return Reducer::reduce(plan, std::move(partial), limits);
+SearchResult run_reduce(const Plan& plan, PartialResult&& partial, const SearchLimits& limits, Clock::time_point start) {
+    using Ms = std::chrono::duration<double, std::milli>;
+    const auto mapped = Clock::now();
+    SearchResult r = Reducer::reduce(plan, std::move(partial), limits);
+    r.map_ms = Ms(mapped - start).count();
+    r.reduce_ms = Ms(Clock::now() - mapped).count();
+    return r;
 }
 
 SearchResult search(const SearchRequest& r, const Snapshot& s, const SearchLimits& l) {
     const Plan plan(r);
-    return run_reduce(plan, run_map(plan, s, l), l);
+    const auto start = Clock::now();
+    return run_reduce(plan, run_map(plan, s, l), l, start);
 }
 
 }  // namespace mobs

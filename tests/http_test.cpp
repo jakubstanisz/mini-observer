@@ -181,6 +181,18 @@ TEST(Cluster, SameAnswersAsOneNodeWithAllData) {
     EXPECT_EQ(c.query(R"({"query":"a |"})").status, 400);
 }
 
+TEST(Cluster, TraceNamesTheNodes) {
+    TestCluster c(2);
+    for (auto& n : c.nodes) n->post(R"({"event":"x","time":7})");
+    c.nodes[1]->node->store().flush();
+    const auto r = c.query(R"({"query":"x","trace":true})");
+    EXPECT_TRUE(contains(r.body, R"("trace":{"map_ms":)")) << r.body;
+    EXPECT_TRUE(contains(r.body, R"({"kind":"buffer","node":0,"number":)")) << r.body;
+    EXPECT_TRUE(contains(r.body, R"({"kind":"segment","node":1,"number":)")) << r.body;
+    EXPECT_TRUE(contains(r.body, R"("earliest":7,"latest":7,"blocks":"m"})")) << r.body;
+    EXPECT_FALSE(contains(c.query(R"({"query":"x"})").body, "trace"));
+}
+
 TEST(Cluster, LostNodeMakesTheResultPartial) {
     TestCluster c(3);
     for (auto& n : c.nodes) n->post(R"({"event":"x"})");

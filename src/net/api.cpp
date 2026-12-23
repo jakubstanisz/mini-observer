@@ -42,7 +42,33 @@ void write_value(JsonWriter& j, const Value& v) {
     else j.null();
 }
 
-std::string to_json(const SearchResult& r, double elapsed_ms) {
+double round3(double v) { return std::round(v * 1000) / 1000; }
+
+void write_trace(JsonWriter& j, const SearchResult& r) {
+    j.begin_object();
+    j.key("map_ms").number(round3(r.map_ms)).key("reduce_ms").number(round3(r.reduce_ms));
+    j.key("parts").begin_array();
+    for (const ScanTrace& t : r.trace) {
+        j.begin_object();
+        j.key("kind").string(t.buffer ? "buffer" : "segment");
+        const auto n = [&](std::string_view k, double v) { j.key(k).number(v); };
+        n("node", static_cast<double>(t.node));
+        n("number", static_cast<double>(t.gen));
+        n("events", static_cast<double>(t.events));
+        n("thread", static_cast<double>(t.thread));
+        n("start_ms", round3(t.start_ms));
+        n("end_ms", round3(t.end_ms));
+        if (!t.buffer) {
+            n("earliest", static_cast<double>(t.min_time) / 1000);
+            n("latest", static_cast<double>(t.max_time) / 1000);
+            j.key("blocks").string(t.blocks);
+        }
+        j.end_object();
+    }
+    j.end_array().end_object();
+}
+
+std::string to_json(const SearchResult& r, bool trace, double elapsed_ms) {
     JsonWriter j;
     j.begin_object();
     j.key("type").string(r.events ? "events" : "table");
@@ -68,8 +94,13 @@ std::string to_json(const SearchResult& r, double elapsed_ms) {
     n("blocks_read", r.stats.blocks_read);
     n("events_scanned", r.stats.events_scanned);
     n("events_matched", r.stats.events_matched);
-    j.key("elapsed_ms").number(std::round(elapsed_ms * 1000) / 1000);
-    j.end_object().end_object();
+    j.key("elapsed_ms").number(round3(elapsed_ms));
+    j.end_object();
+    if (trace) {
+        j.key("trace");
+        write_trace(j, r);
+    }
+    j.end_object();
     return j.take();
 }
 
@@ -98,6 +129,8 @@ SearchRequest parse_search_request(std::string_view body) {
             (key == "earliest" ? r.earliest_ms : r.latest_ms) = *t;
         } else if (key == "use_index") {
             if (v.get(r.use_index)) throw BadRequest("'use_index' must be true or false");
+        } else if (key == "trace") {
+            if (v.get(r.trace)) throw BadRequest("'trace' must be true or false");
         } else if (key == "limit") {
             std::int64_t n;
             if (v.get(n) || n < 1 || n > 10'000) throw BadRequest("'limit' must be between 1 and 10000");
@@ -143,7 +176,7 @@ void handle_search(const SearchBackend& backend, const httpd::Request& req, http
         const auto r = parse_search_request({req.body.data(), req.body.size()});
         const SearchResult result = backend.search(r);
         const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
-        reply(resp, 200, to_json(result, elapsed.count()));
+        reply(resp, 200, to_json(result, r.trace, elapsed.count()));
     });
 }
 

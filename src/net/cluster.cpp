@@ -9,8 +9,8 @@
 
 namespace mobs {
 namespace {
-constexpr std::string_view kRequestMagic = "MOBSMAP1";
-constexpr std::string_view kResponseMagic = "MOBSPRT1";
+constexpr std::string_view kRequestMagic = "MOBSMAP2";
+constexpr std::string_view kResponseMagic = "MOBSPRT2";
 constexpr std::chrono::milliseconds kNetworkAllowance{2000};
 }  // namespace
 
@@ -36,6 +36,7 @@ std::string encode_map_request(const SearchRequest& r, std::chrono::milliseconds
     w.fixed(r.latest_ms);
     w.varint(r.limit);
     w.fixed<std::uint8_t>(r.use_index);
+    w.fixed<std::uint8_t>(r.trace);
     w.varint(static_cast<std::uint64_t>(timeout.count()));
     return w.take();
 }
@@ -49,6 +50,7 @@ std::string handle_map_request(std::string_view body, const Snapshot& snapshot, 
     q.latest_ms = r.fixed<std::int64_t>();
     q.limit = r.varint();
     q.use_index = r.fixed<std::uint8_t>() != 0;
+    q.trace = r.fixed<std::uint8_t>() != 0;
     limits.timeout = std::min(limits.timeout, std::chrono::milliseconds(std::min<std::uint64_t>(r.varint(), 86'400'000)));
     const Plan plan(q);
     return std::string(kResponseMagic) + run_map(plan, snapshot, limits).encode();
@@ -79,6 +81,7 @@ SearchBackend cluster_backend(std::vector<NodeAddress> nodes, SearchLimits limit
 
     SearchBackend b;
     b.search = [nodes, limits, ask_all](const SearchRequest& r) {
+        const auto start = std::chrono::steady_clock::now();
         const Plan plan(r);  // reports syntax errors without asking anybody
         const auto answers = ask_all("POST", kMapPath, encode_map_request(r, limits.timeout), limits.timeout + kNetworkAllowance);
 
@@ -109,7 +112,7 @@ SearchBackend cluster_backend(std::vector<NodeAddress> nodes, SearchLimits limit
         }
         if (failures.size() == nodes.size()) throw ClusterUnavailable(failures.front());
         merged.warnings.insert(merged.warnings.end(), failures.begin(), failures.end());
-        return run_reduce(plan, std::move(merged), limits);
+        return run_reduce(plan, std::move(merged), limits, start);
     };
     b.stats_json = [nodes, ask_all] {
         const auto answers = ask_all("GET", "/api/v1/stats", "", kNetworkAllowance);

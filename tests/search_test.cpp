@@ -275,7 +275,7 @@ TEST(Search, MergedPartialsEqualOneNode) {
         PartialResult merged(plan, std::make_shared<MemoryBudget>(1u << 30));
         merged.merge_encoded(run_map(plan, a.store->snapshot(), {}).encode(), 0);
         merged.merge_encoded(run_map(plan, b.store->snapshot(), {}).encode(), 1);
-        EXPECT_EQ(Db::show(run_reduce(plan, std::move(merged), {})), all.text(q)) << q;
+        EXPECT_EQ(Db::show(run_reduce(plan, std::move(merged), {}, {})), all.text(q)) << q;
     }
 }
 
@@ -307,4 +307,39 @@ TEST(Search, ParallelSumsAreReproducible) {
     many.threads = 8;
     const auto expected = search({"| stats sum(ms) avg(ms)"}, snap, one).table.rows;
     for (int i = 0; i < 100; ++i) ASSERT_EQ(search({"| stats sum(ms) avg(ms)"}, snap, many).table.rows, expected);
+}
+
+TEST(Search, TraceExplainsEveryBlock) {
+    Db db;
+    for (int i = 0; i < 3000; ++i) db.add(i, i == 1500 ? "needle" : "hay " + std::string(300, 'x'));
+    db.store->flush();
+    db.add(5000, "hay");
+    const auto trace = [&](SearchRequest r) {
+        r.trace = true;
+        const auto result = search(r, db.store->snapshot(), {});
+        EXPECT_EQ(result.trace.size(), 2u);
+        EXPECT_TRUE(result.trace[0].buffer);
+        EXPECT_EQ(result.trace[0].events, 1u);
+        const std::string blocks = result.trace[1].blocks;
+        EXPECT_EQ(blocks.size(), result.stats.blocks);
+        EXPECT_EQ(static_cast<std::uint64_t>(std::count(blocks.begin(), blocks.end(), 'm') + std::count(blocks.begin(), blocks.end(), 'r')),
+                  result.stats.blocks_read);
+        return blocks;
+    };
+    const auto only = [](const std::string& s, const std::string& allowed) { return s.find_first_not_of(allowed) == std::string::npos; };
+
+    std::string b = trace({"needle | stats count"});
+    ASSERT_GT(b.size(), 4u);
+    EXPECT_EQ(std::count(b.begin(), b.end(), 'm'), 1);
+    EXPECT_TRUE(only(b, "mi")) << b;
+    b = trace({.query = "needle | stats count", .use_index = false});
+    EXPECT_EQ(std::count(b.begin(), b.end(), 'm'), 1);
+    EXPECT_TRUE(only(b, "mr")) << b;
+    b = trace({.query = "hay", .limit = 2});
+    EXPECT_EQ(b.back(), 'm');  // the newest block is enough
+    EXPECT_TRUE(only(b.substr(0, b.size() - 1), "n")) << b;
+    b = trace({.query = "hay | stats count", .earliest_ms = 2990});
+    EXPECT_EQ(b.back(), 'm');
+    EXPECT_EQ(b.front(), 't');
+    EXPECT_TRUE(search({"needle"}, db.store->snapshot(), {}).trace.empty());
 }
